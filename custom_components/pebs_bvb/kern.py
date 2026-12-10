@@ -1,0 +1,574 @@
+"""Kern: Quellen regelmäßig abrufen, Recherche der Claude-Aufgabe übernehmen, Ansicht für Karte und Sensoren bauen."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from datetime import UTC, datetime, timedelta
+import logging
+from pathlib import Path
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import logik, tv
+from .const import (
+    ABOS,
+    ABSTAND_FEHLER,
+    ABSTAND_LIVE,
+    ABSTAND_NEWS,
+    ABSTAND_SPIELPLAN,
+    ABSTAND_SPIELPLAN_SPIELTAG,
+    ABSTAND_VIDEO,
+    BVB_ESPN_ID,
+    BVB_OPENLIGA_ID,
+    BVB_WEBSEITE,
+    DIENST_AKTUALISIEREN,
+    DIENST_ANWEISUNG,
+    DIENST_EINSTELLUNGEN,
+    DIENST_OFFENE_RECHERCHE,
+    DIENST_RECHERCHE_SPEICHERN,
+    ESPN_LIGEN,
+    LIVE_DAUER_MIN,
+    LIVE_VORLAUF_MIN,
+    NAME,
+    NEWS_MAX,
+    NEWS_QUELLEN,
+    SIGNAL_NEU,
+    SPEICHER_SCHLUESSEL,
+    SPEICHER_VERSION,
+    STANDARD_ABOS,
+    TAKT,
+    VERSION,
+    VIDEO_SUCHE_STUNDEN,
+)
+from .quellen import Quellen, QuellenFehler
+
+_LOGGER = logging.getLogger(__name__)
+ANFANG = datetime(2000, 1, 1, tzinfo=UTC)
+ANWEISUNG = Path(__file__).parent / "anweisung" / "arbeitsanweisung.md"
+AUFGABE = Path(__file__).parent / "anweisung" / "aufgabe.md"
+
+
+def _saison(jetzt: datetime) -> int:
+    l = logik.lokal(jetzt)
+    return l.year if l.month >= 7 else l.year - 1
+
+
+def _leer() -> dict[str, Any]:
+    return {
+        "einstellungen": {"abos": list(STANDARD_ABOS), "claude_plan": ""},
+        "recherche": {},
+        "recherche_stand": {},
+        "vergleiche": {},
+        "berichte": {},
+        "laeufe": [],
+        "letzter_tageslauf": None,
+        "auto": {"spiele": [], "tabelle": [], "torschuetzen": [], "saison": None, "news": [], "live": {},
+                 "videos": {}, "vergleiche_ol": {}, "espn_ids": {}},
+        "status": {},
+    }
+
+
+class BvbKern:
+    def __init__(self, hass: HomeAssistant, entry: Any) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
+        self.daten: dict[str, Any] = _leer()
+        self.ansicht: dict[str, Any] = {}
+        self.quellen = Quellen(hass)
+        self._faellig: dict[str, datetime] = {}
+        self._sperre = asyncio.Lock()
+        self._ab: Any = None
+        self.aufgabe = ""
+
+    # ------------------------------------------------------------ Laden, Start, Speichern
+
+    async def async_laden(self) -> None:
+        gespeichert = await self.store.async_load()
+        if isinstance(gespeichert, dict):
+            leer = _leer()
+            for k, v in gespeichert.items():
+                if isinstance(leer.get(k), dict) and isinstance(v, dict):
+                    leer[k].update(v)
+                else:
+                    leer[k] = v
+            self.daten = leer
+        self.aufgabe = await self.hass.async_add_executor_job(AUFGABE.read_text, "utf-8")
+        self._ansicht_bauen()
+
+    async def async_start(self) -> None:
+        self._ab = async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT))
+        self.hass.async_create_task(self._takt())
+
+    async def async_stop(self) -> None:
+        if self._ab:
+            self._ab()
+            self._ab = None
+        await self.store.async_save(self.daten)
+
+    def _speichern(self) -> None:
+        self.store.async_delay_save(lambda: self.daten, 10)
+
+    def _fertig(self) -> None:
+        self._ansicht_bauen()
+        self._speichern()
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    def _status(self, quelle: str, jetzt: datetime, fehler: str | None = None) -> None:
+        s = self.daten["status"].setdefault(quelle, {})
+        s["zeit"] = logik.iso(jetzt)
+        if fehler:
+            s["fehler"] = fehler[:300]
+            s["fehler_zeit"] = logik.iso(jetzt)
+        else:
+            s["ok"] = logik.iso(jetzt)
+            s["fehler"] = ""
+
+    # ------------------------------------------------------------ Takt
+
+    async def _takt(self, *_: Any) -> None:
+        if self._sperre.locked():
+            return
+        async with self._sperre:
+            await self._ausfuehren(dt_util.utcnow())
+
+    async def _ausfuehren(self, jetzt: datetime, nur: set[str] | None = None, erzwingen: bool = False) -> bool:
+        geaendert = False
+        for name, funktion in (("spielplan", self._spielplan), ("news", self._news), ("vergleich", self._vergleich),
+                               ("live", self._live), ("videos", self._videos)):
+            if nur is not None and name not in nur:
+                continue
+            if not erzwingen and jetzt < self._faellig.get(name, ANFANG):
+                continue
+            try:
+                geaendert |= bool(await funktion(jetzt))
+            except Exception:  # noqa: BLE001 – eine Quelle darf die anderen nicht aufhalten
+                _LOGGER.exception("%s: Fehler beim Abruf „%s“", NAME, name)
+                self._faellig[name] = jetzt + timedelta(seconds=ABSTAND_FEHLER)
+        if geaendert:
+            self._fertig()
+        return geaendert
+
+    def _spiele_vereint(self) -> list[dict[str, Any]]:
+        return logik.spiele_vereinen(copy.deepcopy(self.daten["auto"]["spiele"]),
+                                     copy.deepcopy(self.daten["recherche"].get("spiele") or []))
+
+    def _spieltag(self, jetzt: datetime) -> bool:
+        for s in self.daten["auto"]["spiele"]:
+            a = logik.zeit(s.get("anpfiff"))
+            if a and a - timedelta(hours=1) <= jetzt <= a + timedelta(hours=4):
+                return True
+        return False
+
+    # ------------------------------------------------------------ Abrufe
+
+    async def _spielplan(self, jetzt: datetime) -> bool:
+        saison = _saison(jetzt)
+        try:
+            roh = await self.quellen.ol_spiele("bl1", saison)
+            tabelle = await self.quellen.ol_tabelle("bl1", saison)
+        except QuellenFehler as err:
+            self._status("openliga", jetzt, str(err))
+            self._faellig["spielplan"] = jetzt + timedelta(seconds=ABSTAND_FEHLER)
+            return True
+        auto = self.daten["auto"]
+        auto["spiele"] = logik.ol_spiele(roh, BVB_OPENLIGA_ID)
+        auto["tabelle"] = logik.ol_tabelle(tabelle)
+        auto["torschuetzen"] = logik.ol_torschuetzen(roh)
+        auto["saison"] = saison
+        self._status("openliga", jetzt)
+        abstand = ABSTAND_SPIELPLAN_SPIELTAG if self._spieltag(jetzt) else ABSTAND_SPIELPLAN
+        self._faellig["spielplan"] = jetzt + timedelta(seconds=abstand)
+        return True
+
+    async def _news(self, jetzt: datetime) -> bool:
+        self._faellig["news"] = jetzt + timedelta(seconds=ABSTAND_NEWS)
+        listen, fehler = [], []
+        for q in NEWS_QUELLEN:
+            try:
+                listen.append(logik.rss_lesen(await self.quellen.text(q["url"]), q))
+            except QuellenFehler as err:
+                fehler.append(f"{q['name']}: {err}")
+        if any(listen):
+            self.daten["auto"]["news"] = logik.news_vereinen([*listen, self.daten["auto"]["news"]], NEWS_MAX)
+        if len(fehler) == len(NEWS_QUELLEN):
+            self._status("news", jetzt, "; ".join(fehler))
+        else:
+            self._status("news", jetzt)
+            if fehler:
+                self.daten["status"]["news"]["hinweis"] = "; ".join(fehler)[:300]
+            else:
+                self.daten["status"]["news"]["hinweis"] = ""
+        return True
+
+    async def _vergleich(self, jetzt: datetime) -> bool:
+        self._faellig["vergleich"] = jetzt + timedelta(hours=3)
+        naechstes, _ = logik.naechstes_und_letztes(self.daten["auto"]["spiele"], jetzt)
+        if not naechstes or not naechstes.get("gegner_id"):
+            return False
+        gid = str(naechstes["gegner_id"])
+        vorhanden = self.daten["auto"]["vergleiche_ol"].get(gid)
+        alt = logik.zeit((vorhanden or {}).get("zeit"))
+        if alt and jetzt - alt < timedelta(hours=24):
+            return False
+        try:
+            roh = await self.quellen.ol_vergleich(BVB_OPENLIGA_ID, int(gid))
+        except (QuellenFehler, ValueError) as err:
+            self._status("openliga_vergleich", jetzt, str(err))
+            return True
+        v = logik.ol_vergleich(roh, BVB_OPENLIGA_ID)
+        v.update({"zeit": logik.iso(jetzt), "gegner": naechstes.get("gegner")})
+        vergleiche = self.daten["auto"]["vergleiche_ol"]
+        vergleiche[gid] = v
+        for alt_id in sorted(vergleiche, key=lambda k: vergleiche[k].get("zeit") or "")[:-6]:
+            vergleiche.pop(alt_id, None)
+        self._status("openliga_vergleich", jetzt)
+        return True
+
+    def _live_spiel(self, jetzt: datetime) -> dict[str, Any] | None:
+        kandidat = None
+        for s in self._spiele_vereint():
+            a = logik.zeit(s.get("anpfiff"))
+            if a and a - timedelta(minutes=LIVE_VORLAUF_MIN) <= jetzt <= a + timedelta(minutes=LIVE_DAUER_MIN):
+                kandidat = s
+        return kandidat
+
+    async def _live(self, jetzt: datetime) -> bool:
+        spiel = self._live_spiel(jetzt)
+        auto = self.daten["auto"]
+        if not spiel:
+            self._faellig["live"] = jetzt + timedelta(minutes=5)
+            return False
+        key = spiel["key"]
+        vorhanden = auto["live"].get(key) or {}
+        if vorhanden.get("final"):
+            self._faellig["live"] = jetzt + timedelta(minutes=10)
+            return False
+        liga = ESPN_LIGEN.get(spiel.get("wettbewerb") or "")
+        if not liga:
+            self._faellig["live"] = jetzt + timedelta(minutes=30)
+            return False
+        event_id = auto["espn_ids"].get(key)
+        try:
+            if not event_id:
+                anpfiff = logik.zeit(spiel["anpfiff"])
+                gefunden = None
+                for tag in dict.fromkeys((logik.lokal(anpfiff).date(), anpfiff.date())):
+                    gefunden = logik.espn_event_finden(await self.quellen.espn_tag(liga, tag), BVB_ESPN_ID,
+                                                       spiel.get("gegner") or "")
+                    if gefunden:
+                        break
+                if not gefunden:
+                    self._status("espn", jetzt, f"ESPN: Spiel gegen {spiel.get('gegner')} nicht gefunden")
+                    self._faellig["live"] = jetzt + timedelta(minutes=10)
+                    return True
+                event_id = gefunden["id"]
+                auto["espn_ids"][key] = event_id
+                for alt in list(auto["espn_ids"])[:-10]:
+                    auto["espn_ids"].pop(alt, None)
+            roh = await self.quellen.espn_spiel(liga, event_id)
+        except QuellenFehler as err:
+            self._status("espn", jetzt, str(err))
+            self._faellig["live"] = jetzt + timedelta(minutes=3)
+            return True
+        live = logik.espn_live(roh, BVB_ESPN_ID)
+        live.update({"key": key, "zeit": logik.iso(jetzt), "final": live["zustand"] == "beendet"})
+        auto["live"][key] = live
+        for alt in sorted(auto["live"], key=lambda k: auto["live"][k].get("zeit") or "")[:-8]:
+            auto["live"].pop(alt, None)
+        self._status("espn", jetzt)
+        anpfiff = logik.zeit(spiel["anpfiff"])
+        if live["zustand"] == "vor" and anpfiff and anpfiff - jetzt > timedelta(minutes=10):
+            self._faellig["live"] = jetzt + timedelta(minutes=5)
+        else:
+            self._faellig["live"] = jetzt + timedelta(seconds=ABSTAND_LIVE)
+        if live["final"]:
+            self._faellig["spielplan"] = jetzt
+            self._faellig["videos"] = jetzt + timedelta(minutes=20)
+        return True
+
+    def _kanaele(self) -> list[dict[str, str]]:
+        return list(self.daten["recherche"].get("youtube_kanaele") or [])
+
+    async def _videos(self, jetzt: datetime) -> bool:
+        self._faellig["videos"] = jetzt + timedelta(seconds=ABSTAND_VIDEO)
+        _, letztes = logik.naechstes_und_letztes(self._spiele_vereint(), jetzt)
+        if not letztes:
+            return False
+        anpfiff = logik.zeit(letztes.get("anpfiff"))
+        if not anpfiff or not anpfiff + timedelta(minutes=100) <= jetzt <= anpfiff + timedelta(
+                hours=VIDEO_SUCHE_STUNDEN):
+            return False
+        key = letztes["key"]
+        if self.daten["auto"]["videos"].get(key) or (self.daten["berichte"].get(key) or {}).get("video"):
+            return False
+        kanaele = self._kanaele()
+        if not kanaele:
+            return False
+        videos, fehler = [], []
+        for k in kanaele:
+            try:
+                videos += logik.youtube_lesen(await self.quellen.youtube(k["id"]), k["name"])
+            except QuellenFehler as err:
+                fehler.append(f"{k['name']}: {err}")
+        if fehler and not videos:
+            self._status("youtube", jetzt, "; ".join(fehler))
+            return True
+        self._status("youtube", jetzt)
+        treffer = logik.highlight_finden(videos, letztes)
+        if treffer:
+            self.daten["auto"]["videos"][key] = {**treffer, "gefunden": logik.iso(jetzt)}
+            vids = self.daten["auto"]["videos"]
+            for alt in sorted(vids, key=lambda k: vids[k].get("gefunden") or "")[:-10]:
+                vids.pop(alt, None)
+        return True
+
+    # ------------------------------------------------------------ Ansicht
+
+    def _ansicht_bauen(self) -> None:
+        jetzt = dt_util.utcnow()
+        d = self.daten
+        abos = list(d["einstellungen"].get("abos") or [])
+        r = d["recherche"]
+        auto = d["auto"]
+        spiele = self._spiele_vereint()
+        for s in spiele:
+            liste, herkunft = tv.tv_fuer(s)
+            s["tv"], s["tv_herkunft"] = liste, herkunft
+            s["zustand"] = logik.spiel_zustand(s, jetzt)
+            live = auto["live"].get(s["key"])
+            if live and (live.get("stand") or {}).get("bvb") is not None:
+                lz = live.get("zustand")
+                if lz in ("laeuft", "pause") or (lz == "beendet"
+                                                 and (s.get("ergebnis") or {}).get("status") != "beendet"):
+                    s["ergebnis"] = {"bvb": live["stand"]["bvb"], "gegner": live["stand"]["gegner"],
+                                     "halbzeit": (s.get("ergebnis") or {}).get("halbzeit", ""),
+                                     "status": "beendet" if lz == "beendet" else "laeuft"}
+                if lz in ("laeuft", "pause"):
+                    s["zustand"] = "laeuft"
+                elif lz == "beendet":
+                    s["zustand"] = "beendet"
+            bericht = d["berichte"].get(s["key"])
+            if bericht and not s.get("ergebnis") and bericht.get("ergebnis"):
+                teile = bericht["ergebnis"].replace("-", ":").split(":")
+                if len(teile) == 2 and all(t.strip().isdigit() for t in teile):
+                    s["ergebnis"] = {"bvb": int(teile[0]), "gegner": int(teile[1]), "halbzeit": "",
+                                     "status": "beendet"}
+            s["sehbar"] = logik.sehbar(s, abos)
+            s["sendebeginn"] = logik.sendebeginn(s, abos)
+            s["hat_bericht"] = bool(bericht)
+        naechstes, letztes = logik.naechstes_und_letztes(spiele, jetzt)
+        if naechstes:
+            naechstes = dict(naechstes)
+            vg = d["vergleiche"].get(logik.haupt(naechstes.get("gegner")))
+            naechstes["vergleich"] = vg
+            naechstes["vergleich_ol"] = auto["vergleiche_ol"].get(str(naechstes.get("gegner_id") or ""))
+            naechstes["live"] = auto["live"].get(naechstes["key"])
+        bester = None
+        if letztes:
+            letztes = dict(letztes)
+            bericht = d["berichte"].get(letztes["key"])
+            letztes["bericht"] = bericht
+            letztes["live"] = auto["live"].get(letztes["key"])
+            letztes["video"] = (bericht or {}).get("video") or auto["videos"].get(letztes["key"])
+            bester = logik.bester_spieler(bericht)
+            letztes["bester"] = bester
+        trikot = dict(r.get("trikot") or {})
+        if bester and letztes:
+            trikot["spieler"] = {**bester, "gegner": letztes.get("gegner"), "anpfiff": letztes.get("anpfiff")}
+        kader = r.get("kader")
+        tj = r.get("torjaeger") or {}
+        self.ansicht = {
+            "version": VERSION, "zeit": logik.iso(jetzt), "webseite": BVB_WEBSEITE,
+            "einstellungen": {"abos": abos, "abo_namen": ABOS, "claude_plan": d["einstellungen"].get("claude_plan")},
+            "spiele": spiele, "naechstes": naechstes, "letztes": letztes,
+            "tabellen": {
+                "bundesliga": {"zeilen": auto["tabelle"], "quelle": "OpenLigaDB",
+                               "stand": d["status"].get("openliga", {}).get("ok"), "saison": auto.get("saison")},
+                "champions_league": (r.get("tabellen") or {}).get("champions_league"),
+            },
+            "torjaeger": {"bundesliga_tore": auto["torschuetzen"],
+                          "bundesliga_scorer": tj.get("bundesliga_scorer") or [],
+                          "scorer_stand": tj.get("zeit"), "scorer_quelle": tj.get("quelle"),
+                          "bvb": logik.bvb_listen(kader, auto["torschuetzen"])},
+            "kader": kader, "transfers": r.get("transfers"), "news": auto["news"],
+            "news_highlights": (r.get("news_highlights") or {}).get("liste") or [],
+            "trikot": trikot, "youtube_kanaele": self._kanaele(),
+            "status": d["status"],
+            "recherche": {"stand": d["recherche_stand"], "laeufe": d["laeufe"][:8], "aufgabe_text": self.aufgabe,
+                          "letzter_tageslauf": d["letzter_tageslauf"],
+                          "offen": logik.offene_aufgaben(self._zustand(jetzt), jetzt)},
+        }
+
+    def _zustand(self, jetzt: datetime) -> dict[str, Any]:
+        spiele = self._spiele_vereint()
+        _, letztes = logik.naechstes_und_letztes(spiele, jetzt)
+        video = bool(letztes and self.daten["auto"]["videos"].get(letztes["key"]))
+        return {"spiele": spiele, "berichte": self.daten["berichte"],
+                "letzter_tageslauf": self.daten["letzter_tageslauf"], "video_gefunden": video}
+
+    # ------------------------------------------------------------ Dienste
+
+    async def async_dienst(self, name: str, daten: dict[str, Any]) -> dict[str, Any] | None:
+        jetzt = dt_util.utcnow()
+        if name == DIENST_ANWEISUNG:
+            text = await self.hass.async_add_executor_job(ANWEISUNG.read_text, "utf-8")
+            return {"version": VERSION, "text": text}
+        if name == DIENST_OFFENE_RECHERCHE:
+            return self._offene(jetzt, bool(daten.get("alles")))
+        if name == DIENST_RECHERCHE_SPEICHERN:
+            return self._recherche_speichern(jetzt, daten)
+        if name == DIENST_AKTUALISIEREN:
+            teil = str(daten.get("teil") or "alles")
+            nur = None if teil == "alles" else {teil}
+            async with self._sperre:
+                await self._ausfuehren(jetzt, nur=nur, erzwingen=True)
+            self._fertig()
+            return {"status": self.daten["status"]}
+        if name == DIENST_EINSTELLUNGEN:
+            return self._einstellungen(daten)
+        raise ServiceValidationError(f"Unbekannter Dienst {name}")
+
+    def _offene(self, jetzt: datetime, alles: bool) -> dict[str, Any]:
+        zustand = self._zustand(jetzt)
+        aufgaben = logik.offene_aufgaben(zustand, jetzt)
+        _, letztes = logik.naechstes_und_letztes(zustand["spiele"], jetzt)
+        if alles:
+            if not any(a["art"] == "tag" for a in aufgaben):
+                aufgaben.insert(0, {"art": "tag", "grund": "Alles neu recherchieren (von Hand angestoßen)"})
+            if letztes and not any(a["art"] == "nachbereitung" for a in aufgaben):
+                aufgaben.append({"art": "nachbereitung", "key": letztes["key"], "fehlt": [],
+                                 "grund": f"Spiel gegen {letztes.get('gegner')} nachbereiten"})
+        return {"jetzt": logik.lokal(jetzt).isoformat(timespec="minutes"), "aufgaben": aufgaben,
+                "kontext": self._kontext(jetzt) if aufgaben else {}}
+
+    def _kontext(self, jetzt: datetime) -> dict[str, Any]:
+        self._ansicht_bauen()
+        a = self.ansicht
+
+        def kurz(s: dict[str, Any]) -> dict[str, Any]:
+            anpfiff = logik.zeit(s.get("anpfiff"))
+            return {"key": s["key"], "wettbewerb": s.get("wettbewerb"), "runde": s.get("runde"),
+                    "anpfiff": logik.lokal(anpfiff).isoformat(timespec="minutes") if anpfiff else None,
+                    "heim": s.get("heim"), "gast": s.get("gast"), "stadion": s.get("stadion"), "ort": s.get("ort"),
+                    "land": s.get("land"), "tv_herkunft": s.get("tv_herkunft"),
+                    "tv": [f"{t['sender']} ({t['art']}{'' if t.get('sicher', True) else ', geschätzt'})"
+                           for t in s.get("tv") or []], "ergebnis": s.get("ergebnis"), "quelle": s.get("quelle")}
+
+        kommend = [kurz(s) for s in a["spiele"] if s["zustand"] != "beendet"][:6]
+        vorbei = [kurz(s) for s in a["spiele"] if s["zustand"] == "beendet"][-3:]
+        letztes = a.get("letztes") or {}
+        live = letztes.get("live") or {}
+        naechstes = a.get("naechstes") or {}
+        r = self.daten["recherche"]
+        return {
+            "zeitzone": "Europe/Berlin", "abos": a["einstellungen"]["abos"], "kommende_spiele": kommend,
+            "letzte_spiele": vorbei,
+            "naechster_gegner": naechstes.get("gegner"),
+            "vergleich_vorhanden": bool(naechstes.get("vergleich")),
+            "letztes_spiel": {"key": letztes.get("key"), "gegner": letztes.get("gegner"),
+                              "wettbewerb": letztes.get("wettbewerb"), "ergebnis": letztes.get("ergebnis"),
+                              "tore_auto": letztes.get("tore") or [e for e in live.get("ereignisse") or []
+                                                                     if e.get("art") in ("tor", "eigentor")],
+                              "bericht_vorhanden": sorted(k for k, v in (letztes.get("bericht") or {}).items() if v),
+                              "video_auto": (letztes.get("video") or {}).get("url")} if letztes else None,
+            "staende": self.daten["recherche_stand"], "trikot": r.get("trikot"),
+            "youtube_kanaele": self._kanaele(),
+            "selbst_geholt": "Bundesliga-Spielplan, -Ergebnisse, -Tabelle und -Torschützen (OpenLigaDB), "
+                             "Live-Statistik (ESPN), News (Google News, kicker) und Videos der youtube_kanaele holt "
+                             "die Integration selbst – nicht recherchieren.",
+        }
+
+    def _recherche_speichern(self, jetzt: datetime, daten: dict[str, Any]) -> dict[str, Any]:
+        heute = logik.lokal(jetzt).date()
+        roh = daten.get("daten")
+        bereinigt, fehler = logik.recherche_pruefen(roh, heute) if roh is not None else ({}, [])
+        r = self.daten["recherche"]
+        stand = self.daten["recherche_stand"]
+        jetzt_iso = logik.iso(jetzt)
+        gespeichert: list[str] = []
+        if "spiele" in bereinigt:
+            neu = bereinigt["spiele"]
+            for s in neu:
+                s["tv_stand"] = jetzt_iso if s.get("tv") else None
+            behalten = []
+            for alt in r.get("spiele") or []:
+                a = logik.zeit(alt.get("anpfiff"))
+                if a and jetzt - a > timedelta(days=21):
+                    continue
+                if any(logik._gleiches_spiel(alt, n) for n in neu):  # noqa: SLF001
+                    continue
+                behalten.append(alt)
+            r["spiele"] = sorted([*behalten, *neu], key=lambda s: s.get("anpfiff") or "")
+            gespeichert.append("spiele")
+        if "vergleich" in bereinigt:
+            v = {**bereinigt["vergleich"], "stand": jetzt_iso}
+            self.daten["vergleiche"][logik.haupt(v["gegner"])] = v
+            vg = self.daten["vergleiche"]
+            for alt in sorted(vg, key=lambda k: vg[k].get("stand") or "")[:-10]:
+                vg.pop(alt, None)
+            gespeichert.append("vergleich")
+        for teil in ("kader", "transfers", "trikot"):
+            if teil in bereinigt:
+                r[teil] = {**bereinigt[teil], "stand": jetzt_iso}
+                gespeichert.append(teil)
+        if "tabellen" in bereinigt:
+            tab = r.setdefault("tabellen", {})
+            for name, inhalt in bereinigt["tabellen"].items():
+                tab[name] = {**inhalt, "zeit": jetzt_iso}
+            gespeichert.append("tabellen")
+        if "torjaeger" in bereinigt:
+            r["torjaeger"] = {**bereinigt["torjaeger"], "zeit": jetzt_iso}
+            gespeichert.append("torjaeger")
+        if "youtube_kanaele" in bereinigt:
+            r["youtube_kanaele"] = bereinigt["youtube_kanaele"]
+            gespeichert.append("youtube_kanaele")
+            self._faellig["videos"] = jetzt
+        if "news_highlights" in bereinigt:
+            r["news_highlights"] = {"liste": bereinigt["news_highlights"], "zeit": jetzt_iso}
+            gespeichert.append("news_highlights")
+        if "spielbericht" in bereinigt:
+            b = bereinigt["spielbericht"]
+            key = b["key"]
+            for s in self._spiele_vereint():
+                if logik._gleiches_spiel(s, b["spiel"]):  # noqa: SLF001
+                    key = s["key"]
+                    break
+            b["key"] = key
+            b["stand"] = jetzt_iso
+            self.daten["berichte"][key] = logik.bericht_vereinen(self.daten["berichte"].get(key), b)
+            self.daten["berichte"] = logik.berichte_kuerzen(self.daten["berichte"])
+            gespeichert.append("spielbericht")
+        for teil in gespeichert:
+            stand[teil] = jetzt_iso
+        aufgabe = logik.text(daten.get("aufgabe"), 40)
+        lauf = daten.get("lauf") if isinstance(daten.get("lauf"), dict) else {}
+        if aufgabe or lauf or gespeichert:
+            self.daten["laeufe"].insert(0, {"zeit": jetzt_iso, "aufgabe": aufgabe, "teile": gespeichert,
+                                            "fehler": fehler[:10], "text": logik.text(lauf.get("text"), 300),
+                                            "lauf_fehler": logik.text(lauf.get("fehler"), 300)})
+            del self.daten["laeufe"][20:]
+        if aufgabe in ("tag", "alles") and gespeichert:
+            self.daten["letzter_tageslauf"] = jetzt_iso
+        self._status("recherche", jetzt, "; ".join(fehler) if fehler and not gespeichert else None)
+        self._fertig()
+        return {"ok": bool(gespeichert) or not fehler, "gespeichert": gespeichert, "fehler": fehler}
+
+    def _einstellungen(self, daten: dict[str, Any]) -> dict[str, Any]:
+        e = self.daten["einstellungen"]
+        if "abos" in daten:
+            abos = daten.get("abos")
+            if not isinstance(abos, list) or any(a not in ABOS for a in abos):
+                raise ServiceValidationError(f"abos: Liste aus {', '.join(ABOS)}")
+            e["abos"] = list(dict.fromkeys(abos))
+        if "claude_plan" in daten:
+            e["claude_plan"] = logik.text(daten.get("claude_plan"), 120)
+        self._fertig()
+        return {"einstellungen": e}

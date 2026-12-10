@@ -1,0 +1,116 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs BVB-Infos",
+        "description": "Everything about Borussia Dortmund's first team: next match with channel and whether you can watch it, fixtures, tables, top scorers, squad, transfers and news. Settings and explanations are in the card (custom:pebs-bvb-karte)."
+      }
+    },
+    "abort": {
+      "already_configured": "peBs BVB-Infos is already set up.",
+      "single_instance_allowed": "peBs BVB-Infos is already set up."
+    }
+  },
+  "selector": {
+    "teil": {
+      "options": {
+        "alles": "Everything",
+        "spielplan": "Fixtures, table, scorers",
+        "news": "News",
+        "vergleich": "Head to head",
+        "live": "Live data",
+        "videos": "Videos"
+      }
+    },
+    "abos": {
+      "options": {
+        "free_tv": "Free TV (ARD, ZDF, Sat.1, RTL, Joyn …)",
+        "prime": "Amazon Prime Video",
+        "sky": "Sky / WOW",
+        "dazn": "DAZN",
+        "magenta": "MagentaTV",
+        "rtlplus": "RTL+"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "naechstes_spiel": {
+        "name": "Next match"
+      },
+      "sehbar": {
+        "name": "Next match watchable",
+        "state": {
+          "ja": "Yes",
+          "vielleicht": "Maybe",
+          "nein": "No",
+          "unbekannt": "Unknown"
+        }
+      },
+      "tabellenplatz": {
+        "name": "League position"
+      },
+      "letztes_spiel": {
+        "name": "Last match"
+      }
+    }
+  },
+  "services": {
+    "anweisung": {
+      "name": "Work instructions",
+      "description": "For the Claude task: detailed instructions of this version."
+    },
+    "offene_recherche": {
+      "name": "Open research",
+      "description": "For the Claude task: what to research now, with the current data.",
+      "fields": {
+        "alles": {
+          "name": "Everything",
+          "description": "Research everything, even if nothing is due."
+        }
+      }
+    },
+    "recherche_speichern": {
+      "name": "Save research",
+      "description": "For the Claude task: store the research (channels, squad, transfers, ratings …).",
+      "fields": {
+        "daten": {
+          "name": "Data",
+          "description": "Research object, see work instructions."
+        },
+        "aufgabe": {
+          "name": "Task",
+          "description": "tag, tv or nachbereitung."
+        },
+        "lauf": {
+          "name": "Run",
+          "description": "Short feedback on the run (text, fehler)."
+        }
+      }
+    },
+    "aktualisieren": {
+      "name": "Refresh",
+      "description": "Fetch fixtures, table, news, live data and videos now.",
+      "fields": {
+        "teil": {
+          "name": "Part",
+          "description": "Fetch only this part."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Settings",
+      "description": "Your subscriptions (what counts as watchable) and the Claude task schedule.",
+      "fields": {
+        "abos": {
+          "name": "Subscriptions",
+          "description": "What you can watch football with."
+        },
+        "claude_plan": {
+          "name": "Claude task schedule",
+          "description": "Only shown in the card."
+        }
+      }
+    }
+  }
+}

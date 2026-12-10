@@ -1,0 +1,116 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs BVB-Infos",
+        "description": "Alles zur ersten Mannschaft von Borussia Dortmund: nächstes Spiel mit Sender und „Kann ich es sehen?“, Spielplan, Tabellen, Torjäger, Kader, Transfers und News. Einstellungen und Erklärungen stehen in der Karte (custom:pebs-bvb-karte)."
+      }
+    },
+    "abort": {
+      "already_configured": "peBs BVB-Infos ist schon eingerichtet.",
+      "single_instance_allowed": "peBs BVB-Infos ist schon eingerichtet."
+    }
+  },
+  "selector": {
+    "teil": {
+      "options": {
+        "alles": "Alles",
+        "spielplan": "Spielplan, Tabelle, Torschützen",
+        "news": "News",
+        "vergleich": "Direkter Vergleich",
+        "live": "Live-Daten",
+        "videos": "Videos"
+      }
+    },
+    "abos": {
+      "options": {
+        "free_tv": "Free-TV (ARD, ZDF, Sat.1, RTL, Joyn …)",
+        "prime": "Amazon Prime Video",
+        "sky": "Sky / WOW",
+        "dazn": "DAZN",
+        "magenta": "MagentaTV",
+        "rtlplus": "RTL+"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "naechstes_spiel": {
+        "name": "Nächstes Spiel"
+      },
+      "sehbar": {
+        "name": "Nächstes Spiel sehbar",
+        "state": {
+          "ja": "Ja",
+          "vielleicht": "Vielleicht",
+          "nein": "Nein",
+          "unbekannt": "Unbekannt"
+        }
+      },
+      "tabellenplatz": {
+        "name": "Tabellenplatz"
+      },
+      "letztes_spiel": {
+        "name": "Letztes Spiel"
+      }
+    }
+  },
+  "services": {
+    "anweisung": {
+      "name": "Arbeitsanweisung",
+      "description": "Für die Claude-Aufgabe: die ausführliche Arbeitsanweisung dieser Version."
+    },
+    "offene_recherche": {
+      "name": "Offene Recherche",
+      "description": "Für die Claude-Aufgabe: was gerade zu recherchieren ist, mit dem Stand der Daten.",
+      "fields": {
+        "alles": {
+          "name": "Alles",
+          "description": "Alles neu recherchieren lassen, auch wenn nichts fällig ist."
+        }
+      }
+    },
+    "recherche_speichern": {
+      "name": "Recherche speichern",
+      "description": "Für die Claude-Aufgabe: Ergebnis der Recherche (Sender, Kader, Transfers, Noten …) speichern.",
+      "fields": {
+        "daten": {
+          "name": "Daten",
+          "description": "Recherche als Objekt, Aufbau siehe Arbeitsanweisung."
+        },
+        "aufgabe": {
+          "name": "Aufgabe",
+          "description": "tag, tv oder nachbereitung."
+        },
+        "lauf": {
+          "name": "Lauf",
+          "description": "Kurze Rückmeldung zum Lauf (text, fehler)."
+        }
+      }
+    },
+    "aktualisieren": {
+      "name": "Aktualisieren",
+      "description": "Spielplan, Tabelle, News, Live-Daten und Videos sofort neu abrufen.",
+      "fields": {
+        "teil": {
+          "name": "Teil",
+          "description": "Nur diesen Teil abrufen."
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Einstellungen",
+      "description": "Eigene Abos (was zählt als „kann ich sehen“) und Zeitplan der Claude-Aufgabe.",
+      "fields": {
+        "abos": {
+          "name": "Abos",
+          "description": "Womit du Fußball schauen kannst."
+        },
+        "claude_plan": {
+          "name": "Zeitplan der Claude-Aufgabe",
+          "description": "Nur zur Anzeige in der Karte."
+        }
+      }
+    }
+  }
+}

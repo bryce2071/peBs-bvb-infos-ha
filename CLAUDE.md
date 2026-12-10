@@ -1,0 +1,30 @@
+# Hinweise für Claude
+
+## Versionsnummern und Releases
+
+- Jede Änderung an `custom_components/` bekommt eine neue Versionsnummer `x.y.z`: Fehlerbehebung → z, neue Funktion → y, große Umstellung → x.
+- Die Nummer steht an diesen Stellen und muss überall gleich sein (der Test `tests/test_paket.py` prüft das):
+  - `custom_components/pebs_bvb/manifest.json` („version“)
+  - `custom_components/pebs_bvb/const.py` (`VERSION`)
+  - `custom_components/pebs_bvb/frontend/pebs-bvb-karte.js` (`VERSION`)
+- Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“, z. B. `1.0.0`). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
+- Ohne neue Nummer gibt es kein Release. Tags und Releases nicht von Hand anlegen oder verschieben.
+- In Home Assistant installieren: warten, bis GitHub das Release zeigt (`gh api repos/bryce2071/peBs-bvb-infos-ha/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
+
+## Prüfen
+
+- `python -m pytest -q tests` (ohne Home Assistant; `tests/ha_attrappe.py` bildet die genutzten Schnittstellen nach) – schreibt dabei `tests/beispiele/ansicht.json`.
+- danach `node tests/karte_test.mjs`: zeichnet alle Reiter der Karte mit dieser Ansicht (kleines Ersatz-DOM).
+
+## Aufbau
+
+- Reine Logik ohne Home Assistant: `logik.py` (Mannschaftsnamen, OpenLigaDB, ESPN, Spiele zusammenführen, „Kann ich es sehen?“, Recherche prüfen, News, YouTube, offene Aufgaben), `tv.py` (Schätzung der Sender nach den deutschen TV-Rechten – bei neuen Rechteperioden anpassen: Bundesliga bis 2028/29, Champions League bis 2026/27).
+- Home-Assistant-Teil: `kern.py` (Takt jede Minute, Abrufe spielplan/news/vergleich/live/videos mit eigenen Abständen, Ansicht für Karte und Sensoren, Dienste), `quellen.py` (HTTP), `__init__.py` (Dienste, Websocket `pebs_bvb/daten` und `pebs_bvb/abonnieren`, Karte als extra_js_url), `sensor.py`, `config_flow.py`.
+- Karte `frontend/pebs-bvb-karte.js`: oben Hilfen, dann die Bausteine „gleich in allen peBs-Karten“ (Rückmeldung beim Speichern, animierter Aktualisieren-Knopf, ✕ zum Leeren, Markieren und kopieren, Weitergeben) – unverändert aus den anderen peBs-Karten übernehmen, wenn sie sich dort ändern –, dann die Klasse `PebsBvbKarte`. Die Karte setzt nur Bereiche neu, deren HTML sich geändert hat (`_setzen`), damit Videos weiterlaufen und Eingaben nicht verloren gehen. Jeder Reiter endet mit zugeklappten Erklärungen (`_erkl…`) – neue Funktionen dort beschreiben.
+- Claude-Aufgabe: Im Zeitplan steht nur der kurze Text `anweisung/aufgabe.md` (feste Regeln mit den erlaubten Diensten). Die ausführliche `anweisung/arbeitsanweisung.md` liefert der Dienst `anweisung` – Änderungen am Ablauf oder am Datenformat nur dort (und in `logik.recherche_pruefen`). Braucht Claude einen neuen Dienst, muss er auch in `aufgabe.md` – dann den kurzen Text in der Aufgabe neu einfügen. Die Arbeitsanweisung bleibt unter 20.000 Zeichen (Test).
+- Datenformat der Recherche: siehe Arbeitsanweisung; `recherche_pruefen` bereinigt, `recherche_speichern` im Kern führt zusammen (spiele nach Spiel, vergleich nach Gegner, spielbericht nach Spiel-Schlüssel `JJJJ-MM-TT|gegner`, Rest ersetzt).
+
+## Öffentliches Repo
+
+- Nur öffentliche Fußballdaten; keine Zugangsdaten, keine privaten Angaben des Nutzers in Code, Tests oder Commits.
+- Keine Bilder von Vereinslogos, Trikots oder Spielern ins Repo – die Karte lädt sie nur von den offiziellen Adressen.

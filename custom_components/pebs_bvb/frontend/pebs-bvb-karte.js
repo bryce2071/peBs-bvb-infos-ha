@@ -1,0 +1,2730 @@
+/* peBs BVB-Infos – Karte
+ * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-bvb-karte
+ * Reiter: Nächstes Spiel (Kann ich es sehen? Sender, Sendebeginn, Ort, Land, direkter Vergleich, Live während des
+ * Spiels), Letztes Spiel (Ergebnis, Tore, Statistik, Noten und Bewertungen, bester Spieler, offizielles Video),
+ * Spielplan, Tabellen (Bundesliga, Champions League), Torjäger (Liga und nur BVB, Tore und Scorer), Kader (mit
+ * Gesundheitszustand), Transfers (fix und Gerüchte), News (BVB offiziell, kicker, alle Medien), Einstellungen (Abos,
+ * Quellen, Claude-Aufgabe). Oben rechts das aktuelle Trikot mit Name und Nummer des besten BVB-Spielers im letzten
+ * Spiel, daneben der Link zu bvb.de.
+ * Daten über den Websocket-Befehl pebs_bvb/daten, Änderungen über pebs_bvb/abonnieren, Aktionen über die Dienste
+ * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
+ * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
+ */
+const VERSION = "1.0.0";
+const DOMAIN = "pebs_bvb";
+const HERKUNFT = "peBs BVB-Infos";
+const TABS = [
+  ["spiel", "Nächstes Spiel", "mdi:calendar-star"],
+  ["letztes", "Letztes Spiel", "mdi:history"],
+  ["spielplan", "Spielplan", "mdi:calendar-month-outline"],
+  ["tabellen", "Tabellen", "mdi:format-list-numbered"],
+  ["torjaeger", "Torjäger", "mdi:soccer"],
+  ["kader", "Kader", "mdi:account-group-outline"],
+  ["transfers", "Transfers", "mdi:swap-horizontal"],
+  ["news", "News", "mdi:newspaper-variant-outline"],
+  ["einstellungen", "Einstellungen", "mdi:cog-outline"],
+];
+const TV_ART = {
+  free: ["Free-TV", "mdi:television-classic"], prime: ["Prime Video", "mdi:play-box-outline"], sky: ["Sky-Abo", "mdi:satellite-variant"],
+  dazn: ["DAZN-Abo", "mdi:play-network-outline"], magenta: ["MagentaTV-Abo", "mdi:television-box"], rtlplus: ["RTL+-Abo", "mdi:play-box-multiple-outline"],
+  pay: ["Bezahl-TV", "mdi:currency-eur"], unklar: ["noch offen", "mdi:help-circle-outline"], highlights: ["Zusammenfassung, gratis", "mdi:movie-open-outline"],
+  audio: ["Radio, gratis", "mdi:radio"],
+};
+const ABO_ARTEN = { free_tv: ["free"], prime: ["prime"], sky: ["sky"], dazn: ["dazn"], magenta: ["magenta"], rtlplus: ["rtlplus"] };
+const SEHBAR = {
+  ja: ["Ja, du kannst es live sehen", "mdi:check-circle", "gut"],
+  vielleicht: ["Vielleicht – noch nicht bestätigt", "mdi:help-circle", "warnung"],
+  nein: ["Nein, nicht mit deinen Abos", "mdi:close-circle", "fehler"],
+  unbekannt: ["Noch unklar, wo es läuft", "mdi:help-circle-outline", "info"],
+};
+const STATUS = {
+  fit: ["fit", "mdi:check-circle-outline", "gut"], angeschlagen: ["angeschlagen", "mdi:bandage", "warnung"],
+  verletzt: ["verletzt", "mdi:hospital-box-outline", "fehler"], gesperrt: ["gesperrt", "mdi:card-outline", "fehler"],
+  krank: ["krank", "mdi:thermometer", "warnung"], fraglich: ["fraglich", "mdi:help-circle-outline", "warnung"],
+  abwesend: ["abwesend", "mdi:airplane", "info"], aufbau: ["Aufbautraining", "mdi:run", "warnung"],
+};
+const TRANSFER_STATUS = { fix: "fix", verlaengert: "verlängert", leihe: "Leihe", kaufoption: "Kaufoption", geruecht: "Gerücht", verhandlung: "in Verhandlung" };
+const POSITIONEN = ["Tor", "Abwehr", "Mittelfeld", "Sturm"];
+const QUELLEN_NAMEN = {
+  openliga: "OpenLigaDB (Bundesliga-Spiele, Tabelle, Torschützen)", openliga_vergleich: "OpenLigaDB (direkter Vergleich)",
+  espn: "ESPN (Live-Daten, Statistik)", news: "News (Google News, kicker)", youtube: "YouTube (offizielle Videos)",
+  recherche: "Claude-Recherche (Sender, Kader, Transfers, Noten …)",
+};
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const komma = (z, stellen = 1) => (z === null || z === undefined || z === "" ? "" : Number(z).toLocaleString("de-DE", { minimumFractionDigits: stellen, maximumFractionDigits: stellen }));
+const zahl = (z) => (z === null || z === undefined || z === "" ? "–" : String(z));
+const linkOk = (u) => typeof u === "string" && /^https?:\/\//i.test(u);
+const youtubeId = (u) => { const m = /(?:v=|youtu\.be\/|\/embed\/|\/shorts\/)([A-Za-z0-9_-]{11})/.exec(u || ""); return m ? m[1] : ""; };
+const istBvb = (name) => /dortmund|\bbvb\b/i.test(String(name || ""));
+const kurzName = (name) => String(name || "").replace(/^(1\.\s*)?(FC|SC|SV|VfB|VfL|TSG|FSV|RB|BV|SpVgg|FK|AC|AS)\s+/i, "").replace(/\s+(04|05|07|09|1899|1846)$/, "");
+
+/* Zeiten immer in der Zeitzone von Home Assistant anzeigen */
+class Uhr {
+  constructor(zone) { this.zone = zone || undefined; this.f = {}; }
+  _fmt(name, opt) {
+    if (!this.f[name]) { try { this.f[name] = new Intl.DateTimeFormat("de-DE", { ...opt, timeZone: this.zone }); } catch (e) { this.f[name] = new Intl.DateTimeFormat("de-DE", opt); } }
+    return this.f[name];
+  }
+  teile(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return null;
+    const t = {};
+    for (const p of this._fmt("teile", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short" }).formatToParts(d)) t[p.type] = p.value;
+    return t;
+  }
+  tag(iso) { const t = this.teile(iso); return t ? `${t.year}-${t.month}-${t.day}` : ""; }
+  uhrzeit(iso) { const t = this.teile(iso); return t ? `${t.hour}:${t.minute}` : ""; }
+  kurz(iso) { const t = this.teile(iso); return t ? `${t.weekday.replace(".", "")} ${t.day}.${t.month}.` : ""; }
+  kurzJahr(iso) { const t = this.teile(iso); return t ? `${t.day}.${t.month}.${t.year}` : ""; }
+  lang(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? "" : this._fmt("lang", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(d);
+  }
+  /* „heute“, „morgen“, „Sa 12.12.“ */
+  relativTag(iso) {
+    const heute = this.tag(new Date().toISOString());
+    const morgen = this.tag(new Date(Date.now() + 86400000).toISOString());
+    const gestern = this.tag(new Date(Date.now() - 86400000).toISOString());
+    const tag = this.tag(iso);
+    return tag === heute ? "heute" : tag === morgen ? "morgen" : tag === gestern ? "gestern" : this.kurz(iso);
+  }
+  /* „in 2 Tagen“, „in 3 Std. 20 Min.“, „vor 5 Min.“ */
+  abstand(iso) {
+    const ms = new Date(iso) - Date.now();
+    if (isNaN(ms)) return "";
+    const ab = Math.abs(ms), min = Math.round(ab / 60000), std = Math.floor(min / 60), tage = Math.floor(std / 24);
+    const text = tage >= 2 ? `${tage} Tagen` : tage === 1 ? `1 Tag ${std - 24} Std.` : std >= 1 ? `${std} Std. ${min % 60} Min.` : `${min} Min.`;
+    return ms >= 0 ? `in ${text}` : `vor ${text}`;
+  }
+  vor(iso) {
+    const ms = Date.now() - new Date(iso);
+    if (isNaN(ms)) return "";
+    const min = Math.round(ms / 60000);
+    if (min < 1) return "gerade eben";
+    if (min < 60) return `vor ${min} Min.`;
+    const std = Math.round(min / 60);
+    if (std < 24) return `vor ${std} Std.`;
+    return this.kurzJahr(iso);
+  }
+}
+
+// ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
+// Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
+// Grund darunter. Der Zustand hängt am Merkmal des Knopfs (Aktion, Formular, Kennung, Beschriftung) und übersteht so
+// das Neuzeichnen der Karte. arbeit() meldet: false = nicht gespeichert, Text = nicht gespeichert mit Grund,
+// Fehler werfen = nicht gespeichert mit Fehlertext, null = abgebrochen bzw. Rückfrage (keine Anzeige),
+// alles andere = gespeichert.
+class PebsSpeichern {
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.stand = null;
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsSpeichern.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur der Text am Knopf wechselt */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+  }
+
+  static merkmal(knopf) {
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    const form = knopf.closest("form");
+    if (form) {
+      teile.push(`form[${attr(form)}]`);
+      form.querySelectorAll('input[type="hidden"]').forEach((i) => teile.push(`${i.name}=${i.value}`));
+    }
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (el !== form && (d.id || d.key || d.uid)) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push(knopf._pebsSp ? knopf._pebsSp.text : (knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen; texte: {laeuft, ok, fehler} ersetzt die Standardtexte
+  async speichern(knopf, arbeit, texte = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    const merkmal = PebsSpeichern.merkmal(knopf);
+    if (this.stand && this.stand.merkmal === merkmal && this.stand.phase === "laeuft") return undefined; // läuft schon
+    this.beenden();
+    const s = {
+      merkmal, phase: "laeuft", grund: "",
+      texte: { laeuft: "Wird gespeichert …", ok: "✓ Gespeichert", fehler: "✗ Nicht gespeichert", ...texte },
+    };
+    this.stand = s;
+    this.anwenden();
+    const beginn = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.stand === s) this.beenden();
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 450 - (Date.now() - beginn); // „Wird gespeichert …“ kurz sichtbar lassen
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    if (this.stand !== s) return ergebnis;
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    clearTimeout(this.uhr);
+    this.uhr = setTimeout(() => {
+      if (this.stand === s) this.beenden();
+    }, ok ? 2500 : 6000);
+    return ergebnis;
+  }
+
+  anwenden() {
+    const s = this.stand;
+    if (!s || !this.wurzel) return;
+    this.beobachter?.disconnect();
+    try {
+      for (const k of this.wurzel.querySelectorAll("button")) {
+        const merk = k._pebsSp ? k._pebsSp.merkmal : PebsSpeichern.merkmal(k);
+        if (merk === s.merkmal) this.zeigen(k, s);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true });
+    }
+  }
+
+  zeigen(k, s) {
+    if (!k._pebsSp) {
+      k._pebsSp = { merkmal: s.merkmal, html: k.innerHTML, text: (k.textContent || "").trim(), phase: "" };
+      this.geaendert.add(k);
+    }
+    if (k._pebsSp.phase === s.phase) return;
+    k._pebsSp.phase = s.phase;
+    k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+    k.classList.add(`pebs-sp-${s.phase}`);
+    k.textContent = s.texte[s.phase];
+    if (s.phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    // Liegt der Knopf nach dem Neuzeichnen in einem zugeklappten Bereich, steht der Stand an dessen Überschrift
+    let zu = null;
+    for (let el = k.parentElement; el && el !== this.wurzel; el = el.parentElement) {
+      if (el.tagName === "DETAILS" && !el.open) zu = el;
+    }
+    const ueberschrift = zu && zu.querySelector(":scope > summary");
+    k._pebsSpMarke?.remove();
+    k._pebsSpMarke = null;
+    if (ueberschrift) {
+      const m = document.createElement("span");
+      m.className = `pebs-sp-marke pebs-sp-${s.phase}`;
+      m.textContent = s.texte[s.phase];
+      ueberschrift.appendChild(m);
+      k._pebsSpMarke = m;
+    }
+    k._pebsSpGrund?.remove();
+    if (s.phase === "fehler" && s.grund) {
+      const g = document.createElement("span");
+      g.className = "pebs-sp-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = s.grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsSpGrund = g;
+    }
+  }
+
+  beenden() {
+    clearTimeout(this.uhr);
+    this.stand = null;
+    this.beobachter?.disconnect();
+    for (const k of this.geaendert) {
+      k._pebsSpGrund?.remove();
+      k._pebsSpMarke?.remove();
+      if (k.isConnected && k._pebsSp) {
+        k.innerHTML = k._pebsSp.html;
+        k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+        k.removeAttribute("aria-busy");
+      }
+      delete k._pebsSp;
+      delete k._pebsSpGrund;
+      delete k._pebsSpMarke;
+    }
+    this.geaendert.clear();
+  }
+}
+PebsSpeichern.STIL = `
+  .pebs-sp-laeuft { pointer-events:none; cursor:progress; animation:pebs-sp-blinken .9s ease-in-out infinite; }
+  .pebs-sp-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-sp-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important; }
+  .pebs-sp-marke { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:10px; font-size:.78rem; font-weight:600; vertical-align:middle; }
+  .pebs-sp-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-sp-blinken { 50% { opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { .pebs-sp-laeuft { animation:none; opacity:.6; } }
+`;
+
+// ------------------------------------------------------------------ Animierter Aktualisieren-Knopf (gleich in allen peBs-Karten)
+// Knöpfe, die Daten neu holen, tragen data-pebs-ak. Gedrückt dreht sich das ⟳, ein Lichtstreifen läuft über den Knopf und
+// dort steht „Wird aktualisiert …“; danach steht kurz „Aktualisiert“ mit ✓ (grün) oder „Nicht aktualisiert“ (rot, Grund
+// darunter). Läuft eine Aktualisierung im Hintergrund (Zeitplan, anderes Gerät), setzt die Karte data-pebs-ak="laeuft" –
+// dann dreht sich der Knopf ebenso (ohne ✓ am Ende). Der Zustand hängt am Merkmal des Knopfs (Aktion,
+// Kennung, Beschriftung) und übersteht das Neuzeichnen der Karte; die Drehung läuft dabei ohne Sprung weiter. Eigene
+// Texte: data-pebs-ak-text="Wird eingelesen …|Eingelesen|Nicht eingelesen" am Knopf oder optionen beim Drücken.
+// Einbinden: PebsAktualisieren.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+// Drücken: PebsAktualisieren.anbinden(wurzel).aktualisieren(knopf, arbeit, optionen). arbeit() meldet: false = nicht
+// aktualisiert, Text = nicht aktualisiert mit Grund, Fehler werfen = nicht aktualisiert mit Fehlertext, null = abgebrochen
+// (keine Anzeige), alles andere = aktualisiert. optionen: { laeuft, ok, fehler } ersetzt die Texte; warten (ms, Standard
+// 15 s): so lange weiterdrehen, wie die Karte den Knopf danach noch als laufend zeigt.
+class PebsAktualisieren {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let a = PebsAktualisieren.gebunden.get(wurzel);
+    if (!a) {
+      a = new PebsAktualisieren(wurzel);
+      PebsAktualisieren.gebunden.set(wurzel, a);
+    }
+    return a;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.staende = new Map(); // Merkmal → { phase, beginn, texte, grund }
+    this.extern = new Map(); // Merkmal → Beginn einer Aktualisierung, die die Karte als laufend zeigt
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsAktualisieren.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur Symbol und Text wechseln */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+    this.anwenden();
+  }
+
+  static merkmal(knopf) {
+    if (knopf._pebsAk) return knopf._pebsAk.merkmal;
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name) && !a.name.startsWith("data-pebs-"))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (d.id || d.key || d.uid) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push((knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  static texte(knopf, s) {
+    const [laeuft, ok, fehler] = String(knopf.getAttribute("data-pebs-ak-text") || "").split("|");
+    const eigen = Object.fromEntries(Object.entries({ laeuft, ok, fehler }).filter(([, t]) => t));
+    return { ...PebsAktualisieren.TEXTE, ...eigen, ...(s ? s.texte : {}) };
+  }
+
+  // Zeigt die Karte den Knopf (nach dem Neuzeichnen) als laufend?
+  laeuftExtern(merkmal) {
+    if (typeof this.wurzel.querySelectorAll !== "function") return false;
+    return [...this.wurzel.querySelectorAll('[data-pebs-ak="laeuft"]')].some((k) => PebsAktualisieren.merkmal(k) === merkmal);
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen
+  async aktualisieren(knopf, arbeit, optionen = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    if (!knopf.hasAttribute("data-pebs-ak")) knopf.setAttribute("data-pebs-ak", "");
+    const merkmal = PebsAktualisieren.merkmal(knopf);
+    const alt = this.staende.get(merkmal);
+    if (alt && alt.phase === "laeuft") return undefined; // läuft schon
+    clearTimeout(alt?.uhr);
+    const { warten = 15000, ...texte } = optionen || {};
+    const s = { merkmal, phase: "laeuft", beginn: this.extern.get(merkmal) ?? Date.now(), grund: "", texte };
+    this.staende.set(merkmal, s);
+    this.anwenden();
+    const start = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.staende.get(merkmal) === s) this.loesen(merkmal);
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 1000 - (Date.now() - start); // mindestens eine Umdrehung – man sieht, dass der Druck ankam
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    // Zeigt die Karte noch „läuft“ (Arbeit im Hintergrund), weiterdrehen, bis sie fertig meldet
+    const bis = Date.now() + warten;
+    while (ok && this.staende.get(merkmal) === s && Date.now() < bis && this.laeuftExtern(merkmal)) {
+      await new Promise((fertig) => setTimeout(fertig, 250));
+    }
+    if (this.staende.get(merkmal) !== s) return ergebnis;
+    this.extern.delete(merkmal); // das ✓ kommt von hier, nicht noch einmal vom Ende im Hintergrund
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    s.uhr = setTimeout(() => {
+      if (this.staende.get(merkmal) === s) this.loesen(merkmal);
+    }, ok ? 2200 : 6000);
+    return ergebnis;
+  }
+
+  loesen(merkmal) {
+    clearTimeout(this.staende.get(merkmal)?.uhr);
+    this.staende.delete(merkmal);
+    this.anwenden();
+  }
+
+  anwenden() {
+    if (!this.wurzel || typeof this.wurzel.querySelectorAll !== "function") return;
+    this.beobachter?.disconnect();
+    try {
+      const jetzt = Date.now();
+      const knoepfe = [...this.wurzel.querySelectorAll("[data-pebs-ak]")];
+      const gesehen = new Map(); // Merkmal → läuft laut Karte
+      for (const k of knoepfe) {
+        const m = PebsAktualisieren.merkmal(k);
+        gesehen.set(m, gesehen.get(m) || k.getAttribute("data-pebs-ak") === "laeuft");
+      }
+      // Lauf im Hintergrund zu Ende (oder Knopf nicht mehr zu sehen): einfach wieder normal – das ✓ gibt es nur nach dem Drücken
+      for (const m of this.extern.keys()) {
+        if (!gesehen.get(m)) this.extern.delete(m);
+      }
+      for (const [m, laeuft] of gesehen) {
+        if (laeuft && !this.extern.has(m)) this.extern.set(m, this.staende.get(m)?.beginn ?? jetzt);
+      }
+      for (const k of this.geaendert) {
+        if (!k.isConnected) {
+          k._pebsAkGrund?.remove();
+          this.geaendert.delete(k);
+        }
+      }
+      for (const k of knoepfe) {
+        const m = PebsAktualisieren.merkmal(k);
+        const s = this.staende.get(m);
+        const phase = s ? s.phase : this.extern.has(m) ? "laeuft" : "";
+        this.zeigen(k, phase, s, s?.beginn ?? this.extern.get(m) ?? jetzt);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-pebs-ak"] });
+    }
+  }
+
+  zeigen(k, phase, s, beginn) {
+    if (!phase) {
+      if (k._pebsAk) this.zuruecksetzen(k);
+      return;
+    }
+    const grund = phase === "fehler" && s ? s.grund : "";
+    if (!k._pebsAk) {
+      k._pebsAk = {
+        merkmal: PebsAktualisieren.merkmal(k), html: k.innerHTML, phase: "", grund: "",
+        titel: k.getAttribute("title"), aria: k.getAttribute("aria-label"),
+      };
+      this.geaendert.add(k);
+    }
+    if (k._pebsAk.phase === phase && k._pebsAk.grund === grund) return;
+    if (phase === "laeuft" && k._pebsAk.phase !== "laeuft") {
+      k.style.setProperty("--pebs-ak-phase", `-${(Date.now() - beginn) % 1000}ms`); // Drehung ohne Sprung fortsetzen
+    }
+    k._pebsAk.phase = phase;
+    k._pebsAk.grund = grund;
+    const texte = PebsAktualisieren.texte(k, s);
+    const vorlage = document.createElement("template");
+    vorlage.innerHTML = k._pebsAk.html;
+    const inhalt = vorlage.content;
+    const symbol = { laeuft: "mdi:refresh", ok: "mdi:check", fehler: "mdi:alert-circle-outline" }[phase];
+    let ikon = inhalt.querySelector("ha-icon");
+    if (!ikon) {
+      ikon = document.createElement("ha-icon");
+      const anderes = inhalt.querySelector("ha-svg-icon, svg");
+      if (anderes) anderes.replaceWith(ikon);
+      else inhalt.prepend(ikon);
+    }
+    ikon.setAttribute("icon", symbol);
+    ikon.classList.add("pebs-ak-ikon");
+    // Beschriftung: der erste Text außerhalb des Symbols bekommt den neuen Text (Leerzeichen davor und danach bleiben),
+    // weitere Texte werden leer
+    let beschriftet = false;
+    const gang = document.createTreeWalker(inhalt, NodeFilter.SHOW_TEXT);
+    for (let t = gang.nextNode(); t; t = gang.nextNode()) {
+      if (ikon.contains(t) || !t.nodeValue.trim()) continue;
+      const [, vor, , nach] = t.nodeValue.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      t.nodeValue = beschriftet ? "" : vor + texte[phase] + nach;
+      beschriftet = true;
+    }
+    k.replaceChildren(inhalt);
+    k.classList.remove("pebs-ak-laeuft", "pebs-ak-ok", "pebs-ak-fehler");
+    k.classList.add(`pebs-ak-${phase}`);
+    k.classList.toggle("pebs-ak-rund", !beschriftet);
+    if (phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    const titel = grund ? `${texte[phase]}: ${grund}` : texte[phase];
+    k.setAttribute("title", titel);
+    if (!beschriftet) k.setAttribute("aria-label", titel);
+    k._pebsAkGrund?.remove();
+    k._pebsAkGrund = null;
+    if (grund && beschriftet) {
+      const g = document.createElement("span");
+      g.className = "pebs-ak-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsAkGrund = g;
+    }
+  }
+
+  zuruecksetzen(k) {
+    const a = k._pebsAk;
+    k._pebsAkGrund?.remove();
+    k.innerHTML = a.html;
+    k.classList.remove("pebs-ak-laeuft", "pebs-ak-ok", "pebs-ak-fehler", "pebs-ak-rund");
+    k.removeAttribute("aria-busy");
+    k.style.removeProperty("--pebs-ak-phase");
+    if (a.titel === null) k.removeAttribute("title");
+    else k.setAttribute("title", a.titel);
+    if (a.aria === null) k.removeAttribute("aria-label");
+    else k.setAttribute("aria-label", a.aria);
+    delete k._pebsAk;
+    delete k._pebsAkGrund;
+    this.geaendert.delete(k);
+  }
+}
+PebsAktualisieren.gebunden = new WeakMap();
+PebsAktualisieren.TEXTE = { laeuft: "Wird aktualisiert …", ok: "Aktualisiert", fehler: "Nicht aktualisiert" };
+PebsAktualisieren.STIL = `
+  [data-pebs-ak] { transition:transform .12s ease, background-color .25s ease, border-color .25s ease, color .25s ease; }
+  [data-pebs-ak]:active { transform:scale(.94); }
+  [data-pebs-ak] ha-icon { display:inline-flex; transition:transform .45s ease; }
+  @media (hover: hover) {
+    [data-pebs-ak]:not(.pebs-ak-laeuft, .pebs-ak-ok, .pebs-ak-fehler, :disabled):hover ha-icon { transform:rotate(180deg); }
+  }
+  .pebs-ak-laeuft, .pebs-ak-ok, .pebs-ak-fehler { position:relative; overflow:hidden; opacity:1 !important; }
+  .pebs-ak-laeuft { pointer-events:none; cursor:progress; }
+  .pebs-ak-laeuft .pebs-ak-ikon { animation:pebs-ak-drehen 1s linear infinite; animation-delay:var(--pebs-ak-phase, 0ms); }
+  .pebs-ak-laeuft:not(.pebs-ak-rund)::after {
+    content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:linear-gradient(105deg, transparent 30%, rgba(255,255,255,.5) 50%, transparent 70%) no-repeat;
+    background:linear-gradient(105deg, transparent 30%, color-mix(in srgb, currentColor 40%, transparent) 50%, transparent 70%) no-repeat;
+    background-size:250% 100%; animation:pebs-ak-streifen 1.4s ease-in-out infinite;
+  }
+  .pebs-ak-laeuft.pebs-ak-rund { color:var(--primary-color, #03a9f4) !important; animation:pebs-ak-puls 1.2s ease-out infinite; }
+  .pebs-ak-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-ak-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important;
+    animation:pebs-ak-wackeln .45s ease-in-out; }
+  .pebs-ak-ok .pebs-ak-ikon { animation:pebs-ak-hupf .5s cubic-bezier(.3, 1.6, .5, 1) both; }
+  .pebs-ak-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-ak-drehen { to { transform:rotate(360deg); } }
+  @keyframes pebs-ak-streifen { from { background-position:130% 0; } to { background-position:-30% 0; } }
+  @keyframes pebs-ak-puls {
+    from { box-shadow:0 0 0 0 rgba(3, 169, 244, .45); box-shadow:0 0 0 0 color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent); }
+    to { box-shadow:0 0 0 10px rgba(3, 169, 244, 0); box-shadow:0 0 0 10px color-mix(in srgb, var(--primary-color, #03a9f4) 0%, transparent); }
+  }
+  @keyframes pebs-ak-hupf { from { transform:scale(.2) rotate(-120deg); opacity:0; } to { transform:none; opacity:1; } }
+  @keyframes pebs-ak-wackeln { 20%, 60% { transform:translateX(-3px); } 40%, 80% { transform:translateX(3px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .pebs-ak-laeuft .pebs-ak-ikon { animation-duration:2.5s; }
+    .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
+  }
+`;
+// ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
+
+// ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
+// Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
+// drinsteht: in Suchfeldern immer, in den anderen Feldern, solange man darin schreibt (am Rechner auch beim Darüberfahren).
+// Ein Tipp aufs ✕ leert das Feld und meldet das der Karte wie getippt: „input“ sofort, „change“ beim Verlassen des Felds –
+// oder sofort, wenn das Feld nicht ausgewählt war. Ein Suchfeld, das nicht ausgewählt war, wird dabei nicht ausgewählt
+// (am Handy geht keine Tastatur auf). Strg+Z direkt danach holt den Text zurück. Am Aufbau der Karte ändert sich nichts:
+// Das ✕ ist ein Hintergrundbild im Feld, ein Tipp in seinen Bereich wird abgefangen. Ohne ✕ bleiben Datum und Uhrzeit,
+// schreibgeschützte Felder und Felder mit data-pebs-x="aus" (z. B. mit eigenem Knopf zum Leeren).
+// Einbinden: PebsLeeren.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsLeeren {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let l = PebsLeeren.gebunden.get(wurzel);
+    if (!l) {
+      l = new PebsLeeren(wurzel);
+      PebsLeeren.gebunden.set(wurzel, l);
+    }
+    return l;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.treffer = null;
+    this.ueber = null;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsLeeren.stil());
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), blatt];
+    } catch (e) {
+      return; // ältere Browser oder Tests ohne echtes DOM: ohne ✕
+    }
+    if (typeof wurzel.addEventListener !== "function") return;
+    this.markieren(wurzel);
+    if (typeof MutationObserver !== "undefined") {
+      new MutationObserver((liste) => {
+        for (const m of liste) for (const n of m.addedNodes) if (n.nodeType === 1) this.markieren(n);
+      }).observe(wurzel, { childList: true, subtree: true });
+    }
+    const an = (art, f) => wurzel.addEventListener(art, f, true);
+    an("pointerdown", (e) => this.runter(e));
+    an("mousedown", (e) => {
+      if (this.treffer && this.treffer.el === e.target) e.preventDefault(); // Fokus und Einfügemarke bleiben, wo sie sind
+    });
+    an("click", (e) => this.klick(e));
+    an("pointerover", (e) => {
+      if (e.pointerType === "mouse") this.breite(e.target);
+    });
+    an("pointermove", (e) => this.zeiger(e));
+    an("pointerout", (e) => {
+      if (e.target === this.ueber) this.zeiger(null);
+    });
+    an("focusin", (e) => this.breite(e.target));
+    an("focusout", (e) => this.verlassen(e.target));
+    an("input", (e) => {
+      if (e.isTrusted && e.target) delete e.target._pebsLeerAlt; // danach selbst getippt: Strg+Z wie gewohnt
+      if (e.target && e.target.localName === "textarea") this.breite(e.target); // Rollbalken kann dazukommen
+    });
+    an("change", (e) => {
+      if (e.target) delete e.target._pebsLeerOffen;
+    });
+    an("keydown", (e) => this.taste(e));
+  }
+
+  static feld(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.localName === "textarea") return true;
+    return el.localName === "input" && PebsLeeren.TYPEN.includes(el.type);
+  }
+
+  static suche(el) {
+    if (el.type === "search" || el.getAttribute("role") === "searchbox") return true;
+    const d = el.dataset ? Object.values(el.dataset) : [];
+    const text = [el.name, el.getAttribute("class"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), ...d].join(" ");
+    return /such|search|filter/i.test(text);
+  }
+
+  // Felder kennzeichnen; ohne Platzhalter bekommen sie einen leeren, damit :placeholder-shown „leer“ anzeigt
+  markieren(knoten) {
+    const liste = PebsLeeren.feld(knoten) ? [knoten] : knoten.querySelectorAll ? knoten.querySelectorAll("input, textarea") : [];
+    for (const el of liste) {
+      if (!PebsLeeren.feld(el) || el.hasAttribute("data-pebs-x")) continue;
+      const suche = PebsLeeren.suche(el);
+      el.setAttribute("data-pebs-x", suche ? "suche" : "");
+      if (!(el.getAttribute("placeholder") || "").trim()) el.setAttribute("placeholder", " ");
+      if (suche && el.isConnected) this.breite(el);
+    }
+  }
+
+  aktiv(el) {
+    const a = el && el.getAttribute("data-pebs-x");
+    return a !== null && a !== undefined && a !== "aus";
+  }
+
+  // Schmale Felder bekommen ein kleineres ✕; in mehrzeiligen Feldern rückt es links neben den Rollbalken
+  breite(el) {
+    if (!PebsLeeren.feld(el) || !this.aktiv(el)) return;
+    if (el.localName === "textarea") {
+      const st = getComputedStyle(el);
+      const rb = el.offsetWidth - el.clientWidth - (parseFloat(st.borderLeftWidth) || 0) - (parseFloat(st.borderRightWidth) || 0);
+      const neu = rb > 0 ? `${rb}px` : "";
+      if (el.style.getPropertyValue("--pebs-x-rb") !== neu) {
+        if (neu) el.style.setProperty("--pebs-x-rb", neu);
+        else el.style.removeProperty("--pebs-x-rb");
+      }
+      return;
+    }
+    const w = el.offsetWidth;
+    if (w) el.toggleAttribute("data-pebs-x-eng", w < 110);
+  }
+
+  leer(el) {
+    try {
+      return el.matches(":placeholder-shown");
+    } catch (e) {
+      return !el.value;
+    }
+  }
+
+  // Ist das ✕ gerade zu sehen?
+  sichtbar(el, e) {
+    if (!this.aktiv(el) || el.readOnly || el.disabled || this.leer(el)) return false;
+    if (el.getAttribute("data-pebs-x") === "suche" || this.wurzel.activeElement === el) return true;
+    if (!e || e.pointerType !== "mouse") return false;
+    try {
+      return matchMedia("(any-hover: hover)").matches;
+    } catch (x) {
+      return true;
+    }
+  }
+
+  // Liegt der Zeiger auf dem ✕? Rechts im Feld, bei mehrzeiligen Feldern oben rechts
+  imX(el, e) {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return false;
+    const st = getComputedStyle(el);
+    const rechts = el.localName === "textarea" // mehrzeilig: links vom Rollbalken
+      ? r.left + (parseFloat(st.borderLeftWidth) || 0) + el.clientWidth
+      : r.right - (parseFloat(st.borderRightWidth) || 0);
+    const breite = el.hasAttribute("data-pebs-x-eng") ? 26 : 34;
+    if (e.clientX < rechts - breite || e.clientX > rechts + 1) return false;
+    if (el.localName === "textarea") return e.clientY <= r.top + (parseFloat(st.borderTopWidth) || 0) + 34;
+    return true;
+  }
+
+  runter(e) {
+    this.treffer = null;
+    const el = e.target;
+    if (e.button || !PebsLeeren.feld(el) || !this.sichtbar(el, e) || !this.imX(el, e)) return;
+    this.treffer = { el, fokus: this.wurzel.activeElement === el, zeit: Date.now() };
+  }
+
+  klick(e) {
+    const t = this.treffer;
+    this.treffer = null;
+    if (!t || t.el !== e.target || e.button || Date.now() - t.zeit > 2500 || !this.imX(t.el, e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    this.leeren(t.el, t.fokus);
+  }
+
+  leeren(el, fokus) {
+    el._pebsLeerAlt = el.value;
+    el.value = "";
+    this.melden(el, fokus);
+    if (fokus && !el.isConnected) this.wiederfinden(el); // die Karte hat das Feld neu gezeichnet: dort weiterschreiben
+  }
+
+  // input sofort; change beim Verlassen des Felds wie beim Tippen – oder sofort, wenn es nicht ausgewählt ist
+  melden(el, fokus) {
+    let ereignis;
+    try {
+      ereignis = new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" });
+    } catch (x) {
+      ereignis = new Event("input", { bubbles: true, composed: true });
+    }
+    el.dispatchEvent(ereignis);
+    if (fokus && el.isConnected && this.wurzel.activeElement === el) el._pebsLeerOffen = true;
+    else el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  verlassen(el) {
+    if (!el || !el._pebsLeerOffen) return;
+    delete el._pebsLeerOffen;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  wiederfinden(alt) {
+    const merkmal = (el) => [el.localName, el.type, el.name, el.getAttribute("class"),
+      ...[...el.attributes].filter((a) => a.name.startsWith("data-") && !a.name.startsWith("data-pebs-x")).map((a) => `${a.name}=${a.value}`)].join("|");
+    const m = merkmal(alt);
+    const gleich = [...this.wurzel.querySelectorAll("input, textarea")].filter((el) => merkmal(el) === m);
+    if (gleich.length === 1) {
+      try {
+        gleich[0].focus({ preventScroll: true });
+      } catch (x) {
+        /* nichts */
+      }
+    }
+  }
+
+  // Strg+Z gleich nach dem Leeren holt den Text zurück
+  taste(e) {
+    const el = e.target;
+    if (!el || el._pebsLeerAlt === undefined || el.value !== "") return;
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== "z") return;
+    e.preventDefault();
+    const alt = el._pebsLeerAlt;
+    delete el._pebsLeerAlt;
+    el.value = alt;
+    const offen = el._pebsLeerOffen;
+    delete el._pebsLeerOffen;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    if (!offen) el.dispatchEvent(new Event("change", { bubbles: true })); // war das Leeren schon gemeldet, auch das Zurückholen
+  }
+
+  // Maus über dem ✕: Hand als Zeiger, ✕ dunkler
+  zeiger(e) {
+    const el = e && e.pointerType === "mouse" && PebsLeeren.feld(e.target) && this.sichtbar(e.target, e) && this.imX(e.target, e)
+      ? e.target : null;
+    if (el === this.ueber) return;
+    if (this.ueber) this.ueber.removeAttribute("data-pebs-x-ueber");
+    this.ueber = el;
+    if (el) el.setAttribute("data-pebs-x-ueber", "");
+  }
+
+  static stil() {
+    const bild = (deckung) => `url("data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='10' fill='#7a7a7a' fill-opacity='${deckung}'/>`
+      + "<path d='M8.2 8.2l7.6 7.6M15.8 8.2l-7.6 7.6' stroke='#fff' stroke-width='2.2' stroke-linecap='round'/></svg>")}")`;
+    const v = '[data-pebs-x]:not([data-pebs-x="aus"]):not(:placeholder-shown):read-write';
+    const zu = (z) => [`${v}:is(:focus, [data-pebs-x="suche"])${z}`];
+    const ueber = (z) => [`${v}:hover${z}`];
+    const regel = (sel, inhalt) => `${sel.join(", ")} { ${inhalt} }`;
+    const an = `padding-right:30px !important; background-image:${bild(0.6)} !important; background-repeat:no-repeat !important;
+      background-size:18px 18px !important; background-position:right 7px center !important; background-origin:padding-box !important;`;
+    const eng = "padding-right:24px !important; background-size:15px 15px !important; background-position:right 5px center !important;";
+    const oben = "background-position:right calc(7px + var(--pebs-x-rb, 0px)) top 7px !important;";
+    const ohneDreher = "-webkit-appearance:none; appearance:none; margin:0;";
+    return `
+      ${regel(zu(""), an)}
+      ${regel(zu("[data-pebs-x-eng]"), eng)}
+      ${regel(zu("").map((s) => `textarea${s}`), oben)}
+      ${regel(zu("[data-pebs-x-eng]").map((s) => `input[type="number"]${s}::-webkit-inner-spin-button`), ohneDreher)}
+      @media (any-hover: hover) {
+        ${regel(ueber(""), an)}
+        ${regel(ueber("[data-pebs-x-eng]"), eng)}
+        ${regel(ueber("").map((s) => `textarea${s}`), oben)}
+        ${regel(ueber("[data-pebs-x-eng]").map((s) => `input[type="number"]${s}::-webkit-inner-spin-button`), ohneDreher)}
+        ${v}[data-pebs-x-ueber] { cursor:pointer !important; background-image:${bild(0.9)} !important; }
+      }
+      textarea[data-pebs-x]:not([data-pebs-x="aus"]):read-write { padding-right:30px !important; }
+      input[type="search"][data-pebs-x]:not([data-pebs-x="aus"])::-webkit-search-cancel-button { -webkit-appearance:none; appearance:none; display:none; }
+    `;
+  }
+}
+PebsLeeren.TYPEN = ["text", "search", "number", "email", "url", "tel", "password"];
+PebsLeeren.gebunden = new WeakMap();
+// ------------------------------------------------------------------ Ende „✕ zum Leeren“
+
+// ------------------------------------------------------------------ Markieren und kopieren (gleich in allen peBs-Karten)
+// Home Assistant sperrt im Dashboard das Markieren (hui-root: user-select:none). Der Baustein macht Texte und Zahlen der
+// Karte wieder markierbar (am Handy lange drücken, am Rechner ziehen oder doppelklicken); Knöpfe, Reiter und Schalter
+// bleiben ausgenommen. Solange etwas markiert oder ein Zettel offen ist, hält halten() das Neuzeichnen an und holt es
+// danach nach. Der Klick am Ende einer Markierung löst nichts aus. In Diagrammen öffnet ein Tipp auf einen Teil mit
+// data-tip (HTML) oder SVG-<title> einen Zettel mit den Werten: Er bleibt stehen, bis woanders getippt wird, lässt sich
+// markieren und kopiert mit „Kopieren“ alles. zeigen(html|{text}, ereignis, element[, behaelter]) öffnet ihn auch für eigene Tooltips.
+// Optionen: nurIn = nur diese Teile markierbar, tips = eigene Tooltips der Karte (bei offenem Zettel ausgeblendet),
+// aktionen = weitere Teile, die selbst etwas tun (dort kein Zettel), titel = auch der Hinweistext (title) von HTML-Teilen.
+class PebsMarkieren {
+  constructor(wurzel, optionen = {}) {
+    this.wurzel = wurzel;
+    this.opt = optionen;
+    this.wartet = new Map(); // aufgeschobenes Neuzeichnen, je Aufruf nur das letzte
+    this.zettelEl = null;
+    this.tippsBlatt = null;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsMarkieren.stil(optionen));
+      const neu = [blatt];
+      if (optionen.tips) {
+        this.tippsBlatt = new CSSStyleSheet();
+        this.tippsBlatt.replaceSync(`${optionen.tips} { visibility:hidden !important; }`);
+        this.tippsBlatt.disabled = true;
+        neu.push(this.tippsBlatt);
+      }
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), ...neu];
+    } catch (e) {
+      /* ältere Browser: ohne eigenen Stil */
+    }
+    if (!wurzel || typeof wurzel.addEventListener !== "function") return; // ohne echtes DOM (Tests)
+    wurzel.addEventListener("pointerdown", (e) => this._runter(e), true);
+    wurzel.addEventListener("click", (e) => this._klickVorher(e), true);
+    wurzel.addEventListener("click", (e) => this._klickNachher(e));
+    PebsMarkieren.global();
+  }
+
+  static stil(o) {
+    return `${o.nurIn || ":host"} { -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
+    ${PebsMarkieren.NICHT_MARKIERBAR} { -webkit-user-select:none; user-select:none; }
+    input, textarea, [contenteditable]:not([contenteditable="false"]) { -webkit-user-select:text; user-select:text; }
+    .pebs-mk-zettel { position:absolute; z-index:30; box-sizing:border-box; min-width:130px; max-width:min(300px, calc(100% - 8px));
+      padding:8px 10px 6px; border-radius:10px; border:1px solid var(--divider-color, #ddd); text-align:left; white-space:normal;
+      background:var(--card-background-color, var(--ha-card-background, #fff)); color:var(--primary-text-color, #212121);
+      box-shadow:0 4px 14px rgba(0,0,0,.22); font-size:.82rem; line-height:1.4; font-weight:normal; letter-spacing:normal;
+      -webkit-user-select:text; user-select:text; pointer-events:auto; cursor:auto; }
+    .pebs-mk-inhalt { overflow-wrap:anywhere; }
+    .pebs-mk-inhalt.pebs-mk-text { white-space:pre-line; }
+    .pebs-mk-leiste { display:flex; justify-content:flex-end; gap:6px; margin-top:6px; }
+    .pebs-mk-zettel button { all:unset; display:inline-flex; align-items:center; box-sizing:border-box; padding:3px 10px; min-height:26px;
+      border-radius:13px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.78rem; line-height:1.2;
+      color:var(--primary-color, #03a9f4); background:transparent; cursor:pointer; -webkit-user-select:none; user-select:none; }
+    .pebs-mk-zettel button:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:1px; }
+    .pebs-mk-zettel button.pebs-mk-zu { color:var(--secondary-text-color, #727272); }`;
+  }
+
+  // Markierter Text in dieser Karte?
+  markiert() {
+    let s = null;
+    try {
+      s = this.wurzel.getSelection ? this.wurzel.getSelection() : document.getSelection();
+    } catch (e) {
+      s = null;
+    }
+    if (!s || s.isCollapsed || !s.rangeCount || !String(s).trim()) return false;
+    const drin = (n) => !!n && (n === this.wurzel.host || this.wurzel.contains(n));
+    if (drin(s.anchorNode) || drin(s.focusNode)) return true;
+    try {
+      const r = s.getComposedRanges ? s.getComposedRanges({ shadowRoots: [this.wurzel] })[0] : null;
+      return !!r && (drin(r.startContainer) || drin(r.endContainer));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  belegt() {
+    if (this.zettelEl && !this.zettelEl.isConnected) this.zettelZu(false);
+    return !!this.zettelEl || this.markiert();
+  }
+
+  // Am Anfang des Neuzeichnens: if (this._mk.halten(() => this._render())) return; – später kommt jeder Aufruf einmal dran
+  halten(weiter) {
+    if (!this.belegt()) return false;
+    const k = String(weiter);
+    this.wartet.delete(k);
+    this.wartet.set(k, weiter);
+    PebsMarkieren.wartende.add(this);
+    return true;
+  }
+
+  nachholen() {
+    if (PebsMarkieren.unten || this.belegt()) return;
+    PebsMarkieren.wartende.delete(this);
+    const alle = [...this.wartet.values()];
+    this.wartet.clear();
+    alle.forEach((f) => {
+      try {
+        f();
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  }
+
+  // Knopf antippen beendet die Markierung, damit er wirkt; in Text tippen erledigt der Browser selbst
+  _runter(e) {
+    if (e.button || !this.markiert()) return;
+    let weg = !!this.opt.nurIn;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.matches(PebsMarkieren.STEUERUNG)) {
+        weg = true;
+        break;
+      }
+      const st = getComputedStyle(el);
+      const us = st.userSelect || st.webkitUserSelect;
+      if (us && us !== "auto") {
+        weg = us === "none";
+        break;
+      }
+    }
+    if (weg) {
+      try {
+        document.getSelection().removeAllRanges();
+      } catch (e2) {
+        /* nichts */
+      }
+    }
+  }
+
+  // Ende einer Markierung (ziehen, doppelt oder dreifach klicken): nicht auf- und zuklappen oder auswählen
+  _klickVorher(e) {
+    if (e.button || !this.markiert()) return;
+    let zusammenfassung = false;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.matches(PebsMarkieren.STEUERUNG)) return;
+      if (el.localName === "summary") zusammenfassung = true;
+    }
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    if (zusammenfassung) e.preventDefault();
+  }
+
+  _klickNachher(e) {
+    if (e.button || this.markiert()) return;
+    let quelle = null;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.classList.contains("pebs-mk-zettel") || el.matches(PebsMarkieren.AKTION)) return;
+      if (this.opt.aktionen && el.matches(this.opt.aktionen)) return;
+      if (!quelle) quelle = PebsMarkieren.quelle(el, this.opt.titel);
+    }
+    if (!quelle) return;
+    // erst nach den Klick-Handlern der Karte: zeichnet sie dabei neu, war es eine Aktion – dann kein Zettel
+    const pfad = e.composedPath();
+    const ort = { clientX: e.clientX, clientY: e.clientY, composedPath: () => pfad };
+    setTimeout(() => {
+      if (quelle.el.isConnected && !this.markiert()) {
+        this.zeigen(quelle.html != null ? quelle.html : { text: quelle.text }, ort, quelle.el);
+      }
+    }, 0);
+  }
+
+  static quelle(el, mitTitel) {
+    const tip = el.getAttribute("data-tip");
+    if (tip && tip.trim()) return { el, html: tip };
+    if (typeof SVGElement !== "undefined" && el instanceof SVGElement) {
+      const t = [...el.children].find((k) => k.localName === "title");
+      const text = t ? t.textContent.trim() : "";
+      if (text) return { el, text };
+    }
+    const titel = mitTitel ? (el.getAttribute("title") || "").trim() : "";
+    return titel ? { el, text: titel } : null;
+  }
+
+  // Zettel mit den Werten (html: Text mit HTML der Karte, sonst { text }); behaelter: wohin (auch die Wurzel selbst)
+  zeigen(inhaltWert, ereignis, el, behaelter) {
+    this.zettelZu(false);
+    const pfad = ereignis && ereignis.composedPath ? ereignis.composedPath() : [];
+    // Kind ohne eigenes Schatten-DOM (dort würde der Zettel nicht gezeigt), sonst die Wurzel selbst
+    const ohne = (x) => x && x.nodeType === 1 && !x.shadowRoot && !/^(style|link|script|template)$/.test(x.localName);
+    behaelter = behaelter
+      || pfad.find((x) => x && x.localName === "ha-card" && this.wurzel.contains(x))
+      || (el && el.closest && el.closest("ha-card"))
+      || this.wurzel.querySelector("ha-card")
+      || [...this.wurzel.children].find(ohne)
+      || this.wurzel;
+    const mass = behaelter.host || behaelter; // an der Wurzel selbst: an der Karte messen
+    const z = document.createElement("div");
+    z.className = "pebs-mk-zettel";
+    z.setAttribute("role", "dialog");
+    z.setAttribute("aria-label", "Werte");
+    z.innerHTML = '<div class="pebs-mk-inhalt"></div><div class="pebs-mk-leiste">'
+      + '<button type="button" class="pebs-mk-kopieren">Kopieren</button>'
+      + '<button type="button" class="pebs-mk-zu" title="Schließen" aria-label="Schließen">✕</button></div>';
+    const inhalt = z.firstElementChild;
+    if (typeof inhaltWert === "string") inhalt.innerHTML = inhaltWert;
+    else {
+      inhalt.textContent = (inhaltWert && inhaltWert.text) || "";
+      inhalt.classList.add("pebs-mk-text");
+    }
+    z.querySelector(".pebs-mk-kopieren").addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const k = ev.currentTarget;
+      const ok = await PebsMarkieren.kopieren(inhalt.innerText.trim());
+      k.textContent = ok ? "✓ Kopiert" : "✗ Nicht kopiert";
+      clearTimeout(k._uhr);
+      k._uhr = setTimeout(() => { k.textContent = "Kopieren"; }, 1800);
+    });
+    z.querySelector(".pebs-mk-zu").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.zettelZu();
+    });
+    if (getComputedStyle(mass).position === "static") mass.style.position = "relative";
+    behaelter.appendChild(z);
+    this.zettelEl = z;
+    PebsMarkieren.offen.add(this);
+    if (this.tippsBlatt) this.tippsBlatt.disabled = false;
+    this._legen(z, mass, ereignis, el);
+  }
+
+  _legen(z, b, e, el) {
+    const er = el && el.getBoundingClientRect ? el.getBoundingClientRect() : b.getBoundingClientRect();
+    const x = e && e.clientX ? e.clientX : er.left + er.width / 2;
+    const y = e && e.clientY ? e.clientY : er.top + er.height / 2;
+    const br = b.getBoundingClientRect();
+    const ox = br.left + b.clientLeft;
+    const oy = br.top + b.clientTop;
+    const zb = z.offsetWidth;
+    const zh = z.offsetHeight;
+    const bb = b.clientWidth;
+    const bh = b.clientHeight;
+    const links = Math.max(4, Math.min(x - ox - zb / 2, bb - zb - 4));
+    let oben = y - oy + 16;
+    if (oben + zh > bh - 4 && y - oy - zh - 16 >= 4) oben = y - oy - zh - 16;
+    const st = getComputedStyle(b);
+    const schneidet = st.overflowX !== "visible" || st.overflowY !== "visible";
+    if (schneidet && (oben + zh > bh - 2 || oben < 2 || zb > bb - 8)) {
+      // Karte zu klein und schneidet ab: über allem am Bildschirm festmachen
+      z.style.position = "fixed";
+      const fl = Math.max(4, Math.min(x - zb / 2, window.innerWidth - zb - 4));
+      const fo = y + 16 + zh > window.innerHeight - 4 ? Math.max(4, y - zh - 16) : y + 16;
+      z.style.left = `${fl}px`;
+      z.style.top = `${fo}px`;
+      const ist = z.getBoundingClientRect(); // ein Vorfahr mit transform verschiebt „fixed“ – ausgleichen
+      z.style.left = `${2 * fl - ist.left}px`;
+      z.style.top = `${2 * fo - ist.top}px`;
+      return;
+    }
+    z.style.left = `${links}px`;
+    z.style.top = `${oben}px`;
+  }
+
+  zettelZu(nachholen = true) {
+    if (this.zettelEl) this.zettelEl.remove();
+    this.zettelEl = null;
+    PebsMarkieren.offen.delete(this);
+    if (this.tippsBlatt) this.tippsBlatt.disabled = true;
+    if (nachholen) PebsMarkieren.spaeter();
+  }
+
+  static async kopieren(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) {
+      /* weiter mit dem alten Weg */
+    }
+    const feld = document.createElement("textarea");
+    feld.value = text;
+    feld.setAttribute("readonly", "");
+    feld.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    document.body.appendChild(feld);
+    feld.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (e) {
+      ok = false;
+    }
+    feld.remove();
+    return ok;
+  }
+
+  static spaeter(ms = 150) {
+    clearTimeout(PebsMarkieren.uhr);
+    PebsMarkieren.uhr = setTimeout(() => [...PebsMarkieren.wartende].forEach((m) => m.nachholen()), ms);
+  }
+
+  static global() {
+    if (PebsMarkieren.bereit || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    PebsMarkieren.bereit = true;
+    document.addEventListener("selectionchange", () => PebsMarkieren.spaeter());
+    window.addEventListener("pointerdown", (e) => {
+      PebsMarkieren.unten = true;
+      const pfad = e.composedPath();
+      [...PebsMarkieren.offen].forEach((m) => {
+        if (!pfad.includes(m.zettelEl)) m.zettelZu();
+      });
+      // Tipp außerhalb einer wartenden Karte beendet deren Markierung – wo nichts markierbar ist, hebt der Browser
+      // sie sonst nicht auf und die Karte bliebe angehalten
+      if (!e.button) {
+        [...PebsMarkieren.wartende].forEach((m) => {
+          if (!pfad.includes(m.wurzel.host) && m.markiert()) {
+            try {
+              document.getSelection().removeAllRanges();
+            } catch (e2) {
+              /* nichts */
+            }
+          }
+        });
+      }
+    }, true);
+    const hoch = () => {
+      PebsMarkieren.unten = false;
+      PebsMarkieren.spaeter(300);
+    };
+    window.addEventListener("pointerup", hoch, true);
+    window.addEventListener("pointercancel", hoch, true);
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") [...PebsMarkieren.offen].forEach((m) => m.zettelZu());
+    }, true);
+  }
+}
+PebsMarkieren.wartende = new Set();
+PebsMarkieren.offen = new Set();
+PebsMarkieren.unten = false;
+PebsMarkieren.LEER = { halten: () => false, zeigen() {}, zettelZu() {}, markiert: () => false };
+PebsMarkieren.STEUERUNG = "button, a[href], input, select, textarea, label, option, [role=tab], [role=link], [role=menuitem], "
+  + "[role=option], [role=checkbox], [role=switch], [role=slider], [contenteditable]:not([contenteditable=false]), ha-icon-button, "
+  + "ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-select, ha-textfield, ha-slider, ha-formfield";
+PebsMarkieren.AKTION = `${PebsMarkieren.STEUERUNG}, summary, [role=button], [data-aktion], [data-action], [data-a], [data-tab], [data-pick], [onclick]`;
+PebsMarkieren.NICHT_MARKIERBAR = "button, label, select, option, [role=tab], [role=switch], [role=checkbox], [draggable=true], "
+  + "ha-icon, ha-svg-icon, ha-state-icon, ha-icon-button, ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-slider, ha-select";
+// ------------------------------------------------------------------ Ende „Markieren und kopieren“
+
+// ------------------------------------------------------------------ Weitergeben (gleich in allen peBs-Karten)
+// Unter jeder Einschätzung und jedem Eintrag – Befunden, Hinweisen, Empfehlungen, Fristen, Buchungen, Antworten von
+// Claude … – stehen vier Knöpfe: „Kopieren“ legt Titel und Text in die Zwischenablage (auch ohne HTTPS). „Teilen“ schickt
+// sie an eine App: in der Android-App von Home Assistant über die Android-Auswahl „Teilen mit …“ (ein intent:-Link, den
+// die App an Android weiterreicht), im Browser mit HTTPS über die Teilen-Funktion des Systems, sonst wird kopiert.
+// „Als Aufgabe“ öffnet das Formular „Neue Aufgabe“ von peBs Familienaufgaben vorausgefüllt über der Seite (ohne
+// Familienaufgaben fehlt der Knopf). „Claude fragen“ schickt eine Frage samt Text des Eintrags an den peBs Assistenten
+// (Dienst frage); dieselbe Claude-Aufgabe, die dort die Dokumente auswertet, beantwortet sie. Frage, Stand und Antwort
+// stehen danach unter dem Eintrag (Websocket pebs_assistent/fragen) – die Antwort wieder mit Kopieren, Teilen, Als
+// Aufgabe. Angelegte Aufgaben merkt sich peBs Familienaufgaben (ab 1.13.0, Feld „verweis“ = Schlüssel des Eintrags,
+// Dienst verweise): Unter dem Eintrag steht dann auf jedem Gerät „Als Aufgabe angelegt: …“ mit Link, erledigte mit
+// „erledigt“, gelöschte nicht mehr (bei älteren Fassungen nur auf dem Gerät, das sie angelegt hat).
+// Karte: PebsWeitergeben.knoepfe(this, { id, titel, text, quelle, tags, aufgabe, notiz, kopieren, betreff, frist,
+// geplant, fragen, dom }[, { klasse, kompakt }]) gibt die Leiste als HTML zurück – id = fester Schlüssel des Eintrags
+// (sonst der Titel), quelle = Name der Integration, aufgabe = Titel der Aufgabe (sonst titel), notiz = Notiz der Aufgabe
+// (sonst Titel, Text und Herkunft), kopieren = nur dieser Text beim Kopieren, frist bzw. geplant = Frist bzw. Termin der
+// Aufgabe (JJJJ-MM-TT; vergangene Daten bleiben leer), fragen: false = ohne „Claude fragen“ (z. B. wo die Karte eigene
+// Rückfragen hat), dom: true bzw. ein CSS-Selektor = den Text erst beim Tippen aus dem umgebenden Bereich lesen (was
+// dort zu sehen ist, ohne Knöpfe und Eingabefelder) – für Abschnitte, deren Text sich schwer zusammensetzen lässt.
+// Klicks und Eingaben fängt der Baustein selbst an this.shadowRoot ab, in der Erfassungsphase – so klappt ein
+// umgebender Klick-Bereich nichts auf oder zu. PebsWeitergeben.text(...teile) setzt Zeilen ohne leere Teile zusammen.
+class PebsWeitergeben {
+  static knoepfe(karte, e, opt = {}) {
+    if (!karte || !e || !(e.titel || e.text)) return "";
+    const k = PebsWeitergeben.schluessel(e);
+    PebsWeitergeben.ablegen(karte, k, e);
+    PebsWeitergeben.binden(karte);
+    if (!PebsWeitergeben.karten) PebsWeitergeben.karten = new Set();
+    PebsWeitergeben.karten.add(karte);
+    PebsWeitergeben.verweiseLaden(karte);
+    const esc = PebsWeitergeben.esc;
+    const knopf = (art, icon, text, hinweis) => `<button type="button" class="pebs-wg-knopf" data-pebs-wg="${art}" data-pebs-wg-k="${k}" title="${esc(hinweis)}"><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
+    const fragen = PebsWeitergeben.fragenDa(karte, e);
+    if (fragen) PebsWeitergeben.fragenLaden(karte, e.quelle);
+    const klassen = ["pebs-wg", opt.klasse || "", opt.kompakt ? "pebs-wg-kompakt" : ""].filter(Boolean).join(" ");
+    return `<div class="${esc(klassen)}" data-pebs-wg-leiste="${k}">`
+      + knopf("kopieren", "mdi:content-copy", "Kopieren", "Text in die Zwischenablage kopieren")
+      + knopf("teilen", "mdi:share-variant", "Teilen", "An eine App senden, z. B. WhatsApp oder E-Mail")
+      + (PebsWeitergeben.aufgabenDa(karte) ? knopf("aufgabe", "mdi:clipboard-plus-outline", "Als Aufgabe", "Als Aufgabe in peBs Familienaufgaben anlegen – das Formular öffnet sich vorausgefüllt") : "")
+      + (fragen ? knopf("fragen", "mdi:chat-question-outline", "Claude fragen", "Frage zu diesem Eintrag an Claude – die Antwort erscheint hier") : "")
+      + `<div class="pebs-wg-unten" data-pebs-wg-unten="${k}">${PebsWeitergeben.untenHtml(karte, k, e)}</div></div>`;
+  }
+
+  // Zeilen zusammensetzen: leere Teile fallen weg, Listen werden aufgelöst
+  static text(...teile) {
+    return teile.flat(3).map((t) => (t === null || t === undefined || t === false ? "" : String(t).trim())).filter(Boolean).join("\n");
+  }
+
+  static schluessel(e) {
+    const s = `${e.quelle || ""}|${e.id || e.titel || e.text || ""}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return `w${h.toString(36)}`;
+  }
+
+  static ablegen(karte, k, e) {
+    if (!karte.__pebsWg) karte.__pebsWg = new Map();
+    const m = karte.__pebsWg;
+    m.delete(k);
+    m.set(k, e);
+    if (m.size > 800) [...m.keys()].slice(0, 400).forEach((alt) => m.delete(alt));
+  }
+
+  static binden(karte) {
+    const w = karte.shadowRoot;
+    if (!w || typeof w.addEventListener !== "function") return;
+    if (!w.__pebsWgBlatt) {
+      try {
+        w.__pebsWgBlatt = new CSSStyleSheet();
+        w.__pebsWgBlatt.replaceSync(PebsWeitergeben.STIL);
+      } catch (x) {
+        w.__pebsWgBlatt = "ohne"; // ältere Browser: ohne eigenen Stil
+      }
+    }
+    // Setzt eine Karte ihre Stile später neu, den eigenen wieder dazunehmen
+    if (w.__pebsWgBlatt !== "ohne" && Array.isArray(w.adoptedStyleSheets) && !w.adoptedStyleSheets.includes(w.__pebsWgBlatt)) {
+      try {
+        w.adoptedStyleSheets = [...w.adoptedStyleSheets, w.__pebsWgBlatt];
+      } catch (x) {
+        /* ohne eigenen Stil */
+      }
+    }
+    if (w.__pebsWgAn) return;
+    w.__pebsWgAn = true;
+    w.addEventListener("click", (ev) => {
+      const el = ev.target && ev.target.closest ? ev.target.closest("[data-pebs-wg]") : null;
+      if (el) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        PebsWeitergeben.klick(karte, el);
+      } else if (ev.target && ev.target.closest && ev.target.closest(".pebs-wg-form")) {
+        ev.stopPropagation(); // Tipp ins Frage-Feld: nichts auf- oder zuklappen
+      }
+    }, true);
+    // Eingaben im Frage-Feld merken (übersteht das Neuzeichnen der Karte) und nicht an die Karte weitergeben
+    const eingabe = (ev) => {
+      const el = ev.target;
+      if (!el || !el.dataset || !el.dataset.pebsWgFeld) return;
+      ev.stopPropagation();
+      const f = karte.__pebsWgFrage;
+      if (f) f[el.dataset.pebsWgFeld] = el.value;
+      PebsWeitergeben.schreibmarke(karte, el);
+    };
+    w.addEventListener("input", eingabe, true);
+    w.addEventListener("change", eingabe, true);
+    w.addEventListener("keydown", (ev) => {
+      if (ev.target && ev.target.dataset && ev.target.dataset.pebsWgFeld) ev.stopPropagation();
+    }, true);
+    ["focusin", "keyup", "pointerup"].forEach((art) => w.addEventListener(art, (ev) => PebsWeitergeben.schreibmarke(karte, ev.target), true));
+    // Verlässt man das Frage-Feld selbst (es ist danach noch da), bleibt es beim Neuzeichnen unausgewählt
+    w.addEventListener("focusout", (ev) => {
+      const el = ev.target;
+      if (!el || !el.dataset || el.dataset.pebsWgFeld !== "text") return;
+      setTimeout(() => {
+        const f = karte.__pebsWgFrage;
+        if (f && el.isConnected && w.activeElement !== el) f.tippt = 0;
+      }, 0);
+    }, true);
+    // Zeichnet die Karte neu, während im Frage-Feld getippt wird: Feld wieder auswählen, Schreibmarke an dieselbe Stelle
+    if (!w.__pebsWgBeobachter && typeof MutationObserver === "function") {
+      w.__pebsWgBeobachter = new MutationObserver(() => {
+        const f = karte.__pebsWgFrage;
+        if (!f || !f.tippt || Date.now() - f.tippt > 300000) return;
+        const feld = w.querySelector(`[data-pebs-wg-unten="${f.k}"] textarea`);
+        if (!feld || w.activeElement === feld || (w.activeElement && w.activeElement !== feld)) return;
+        const pos = Math.min(typeof f.pos === "number" ? f.pos : feld.value.length, feld.value.length);
+        try {
+          feld.focus({ preventScroll: true }); // löst „focusin“ aus und würde die Stelle überschreiben – daher vorher gemerkt
+          feld.setSelectionRange(pos, pos);
+          f.pos = pos;
+        } catch (x) {
+          /* Feld nicht auswählbar */
+        }
+      });
+      w.__pebsWgBeobachter.observe(w, { childList: true, subtree: true });
+    }
+  }
+
+  // Merkt, dass im Frage-Feld getippt wird, und wo die Schreibmarke steht
+  static schreibmarke(karte, el) {
+    if (!el || !el.dataset || el.dataset.pebsWgFeld !== "text") return;
+    const f = karte.__pebsWgFrage;
+    if (!f) return;
+    f.tippt = Date.now();
+    if (typeof el.selectionStart === "number") f.pos = el.selectionStart;
+  }
+
+  static async klick(karte, el) {
+    const art = el.dataset.pebsWg;
+    if (art === "oeffnen") {
+      PebsWeitergeben.navigieren(el.getAttribute("href"));
+      return;
+    }
+    if (el.disabled) return;
+    const k = el.dataset.pebsWgK;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    if (art === "frage-weg") {
+      await PebsWeitergeben.frageWeg(karte, el);
+      return;
+    }
+    if (!e) return;
+    if (e.dom) {
+      e.text = PebsWeitergeben.bereichText(el, e);
+      if (e.text.startsWith(`${e.titel}\n`)) e.text = e.text.slice(e.titel.length + 1);
+    }
+    if (art === "kopieren") {
+      const ok = await PebsWeitergeben.kopieren(PebsWeitergeben.kopierText(e));
+      PebsWeitergeben.meldung(karte, el, ok ? "Kopiert" : "Kopieren ging nicht", ok);
+    } else if (art === "teilen") {
+      await PebsWeitergeben.teilen(karte, el, e);
+    } else if (art === "aufgabe") {
+      await PebsWeitergeben.alsAufgabe(karte, el, e, k);
+    } else if (art === "fragen") {
+      PebsWeitergeben.fragenFormular(karte, k);
+    } else if (art === "fragen-zu") {
+      karte.__pebsWgFrage = null;
+      PebsWeitergeben.aktualisieren(karte, k);
+    } else if (art === "senden") {
+      await PebsWeitergeben.fragenSenden(karte, el, e, k);
+    }
+  }
+
+  // Sichtbarer Text des Bereichs um die Leiste (ohne Knöpfe, Felder, Symbole und Erklärungen)
+  static bereichText(el, e) {
+    const leiste = el && el.closest ? el.closest("[data-pebs-wg-leiste]") : null;
+    if (!leiste) return e.text || "";
+    const wurzel = (typeof e.dom === "string" && leiste.closest(e.dom)) || leiste.parentElement;
+    return PebsWeitergeben.domText(wurzel);
+  }
+
+  static domText(wurzel) {
+    if (!wurzel) return "";
+    const BLOCK = /^(DIV|P|LI|TR|H[1-6]|SECTION|TABLE|THEAD|TBODY|UL|OL|DL|DT|DD|DETAILS|SUMMARY|FIGURE|ARTICLE|HEADER|FOOTER|BLOCKQUOTE|PRE|HA-CARD)$/;
+    const WEG = /^(BUTTON|SELECT|OPTION|INPUT|TEXTAREA|SCRIPT|STYLE|SVG|HA-ICON|DATALIST|TEMPLATE|CANVAS|IMG)$/;
+    // Anzeigeart laut Stil: Ausgeblendetes fällt weg; Kästchen in der Zeile (Chips, Marken) bekommen Abstand
+    const anzeige = (n) => {
+      try {
+        return typeof getComputedStyle === "function" && n.isConnected ? getComputedStyle(n).display || "" : "";
+      } catch (_) {
+        return "";
+      }
+    };
+    let aus = "";
+    const gehe = (n) => {
+      if (n.nodeType === 3) {
+        aus += n.nodeValue.replace(/\s+/g, " ");
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const t = String(n.tagName).toUpperCase();
+      const kl = n.classList;
+      if (WEG.test(t) || (kl && (kl.contains("pebs-wg") || kl.contains("pebs-hilfe") || kl.contains("pebs-mk-zettel")))) return;
+      if (t === "BR") {
+        aus += "\n";
+        return;
+      }
+      const d = n === wurzel ? "" : anzeige(n);
+      if (d === "none") return;
+      const block = BLOCK.test(t);
+      const kaestchen = !block && d !== "" && d !== "inline" && d !== "contents" && !/^table-/.test(d);
+      if (block) aus += "\n";
+      else if (kaestchen) aus += " ";
+      if (t === "DETAILS" && !n.open) {
+        const kopf = [...n.children].find((c) => String(c.tagName).toUpperCase() === "SUMMARY");
+        if (kopf) gehe(kopf);
+        aus += "\n";
+        return;
+      }
+      n.childNodes.forEach(gehe);
+      if (t === "TH") aus += ": ";
+      else if (t === "TD") aus += "  ";
+      if (block) aus += "\n";
+      else if (kaestchen) aus += " ";
+    };
+    gehe(wurzel);
+    return aus.split("\n").map((z) => z.replace(/[ \t]+/g, " ").trim()).filter(Boolean).join("\n");
+  }
+
+  static kopierText(e) {
+    if (e.kopieren !== undefined && e.kopieren !== null) return String(e.kopieren);
+    return [e.titel, e.text].map((x) => String(x || "").trim()).filter(Boolean).join("\n\n");
+  }
+
+  static teilText(e) {
+    const teile = [e.titel, e.text].map((x) => String(x || "").trim()).filter(Boolean);
+    if (e.quelle) teile.push(`– aus ${e.quelle} (Home Assistant)`);
+    return teile.join("\n\n");
+  }
+
+  static kuerzen(t, n) {
+    const x = String(t || "").trim();
+    return x.length <= n ? x : `${x.slice(0, n - 1).trimEnd()}…`;
+  }
+
+  // Zwischenablage – ohne HTTPS (lokale Adresse, VPN) gibt es navigator.clipboard nicht, dann über ein Textfeld
+  static async kopieren(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (x) {
+      /* weiter mit dem alten Weg */
+    }
+    const feld = document.createElement("textarea");
+    feld.value = text;
+    feld.setAttribute("readonly", "");
+    feld.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    document.body.appendChild(feld);
+    feld.select();
+    try {
+      feld.setSelectionRange(0, text.length);
+    } catch (x) {
+      /* nicht überall nötig */
+    }
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (x) {
+      ok = false;
+    }
+    feld.remove();
+    return ok;
+  }
+
+  // Android-App von Home Assistant (WebView mit der Schnittstelle „externalApp“)
+  static androidApp() {
+    const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+    return !!window.externalApp || (/Android/i.test(ua) && /Home ?Assistant\//i.test(ua));
+  }
+
+  // Die WebView der Android-App kennt navigator.share nicht – dort öffnet ein intent:-Link die Auswahl „Teilen mit …“
+  static async teilen(karte, el, e) {
+    const titel = e.betreff || e.titel || "";
+    const text = PebsWeitergeben.teilText(e);
+    if (PebsWeitergeben.androidApp()) {
+      const k = encodeURIComponent;
+      window.location.href = `intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.SUBJECT=${k(titel)};S.android.intent.extra.TEXT=${k(text)};end`;
+      return;
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: titel, text });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return; // Auswahl geschlossen
+      }
+    }
+    const ok = await PebsWeitergeben.kopieren(text);
+    PebsWeitergeben.meldung(karte, el, ok ? "Kopiert – in der App einfügen" : "Teilen geht hier nicht", ok);
+  }
+
+  static aufgabenDa(karte) {
+    const h = karte && karte._hass;
+    return !!((h && h.services && h.services.familienaufgaben)
+      || (typeof customElements !== "undefined" && customElements.get(PebsWeitergeben.FA_KARTE)));
+  }
+
+  // Sprunglink zur Aufgabe auf der Seite mit der Karte von peBs Familienaufgaben (Option „Link“ der Integration)
+  static faLink(hass, id) {
+    const st = (hass && hass.states) || {};
+    let s = st["sensor.familienaufgaben"];
+    if (!s) {
+      const n = Object.keys(st).find((x) => x.startsWith("sensor.familienaufgaben") && "in_planung" in ((st[x] && st[x].attributes) || {}));
+      s = n ? st[n] : null;
+    }
+    const basis = (s && s.attributes && s.attributes.link) || "/familienaufgaben";
+    return `${basis}${basis.includes("?") ? "&" : "?"}aufgabe=${encodeURIComponent(id)}`;
+  }
+
+  // Formular von peBs Familienaufgaben vorausgefüllt über dieser Seite (ab Familienaufgaben 1.10.0); ältere Fassungen
+  // legen nach Rückfrage direkt an. Abbrechen, Schließen oder die Zurück-Taste legen nichts an.
+  static async alsAufgabe(karte, el, e, k) {
+    const hass = karte._hass;
+    const vorlage = {
+      titel: PebsWeitergeben.kuerzen(String(e.aufgabe || e.titel || e.text || "").replace(/\s+/g, " "), 120),
+      notiz: PebsWeitergeben.kuerzen(e.notiz || PebsWeitergeben.teilText(e), 5000),
+      tags: Array.isArray(e.tags) ? e.tags : e.tags ? [e.tags] : [],
+      quelle: e.quelle || "",
+      verweis: k,
+    };
+    const tag = (x) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || "")) ? String(x) : "");
+    if (tag(e.frist)) vorlage.frist = tag(e.frist);
+    if (tag(e.geplant)) vorlage.geplant = tag(e.geplant);
+    const K = typeof customElements !== "undefined" ? customElements.get(PebsWeitergeben.FA_KARTE) : null;
+    let r = null;
+    el.disabled = true;
+    try {
+      if (K && typeof K.neueAufgabe === "function") {
+        r = await K.neueAufgabe(hass, vorlage); // null = abgebrochen
+      } else if (hass && hass.services && hass.services.familienaufgaben && hass.services.familienaufgaben.speichern) {
+        // eslint-disable-next-line no-alert
+        if (!confirm(`Aufgabe „${vorlage.titel}“ in peBs Familienaufgaben anlegen?`)) return;
+        const aufgabe = { titel: vorlage.titel, notiz: vorlage.notiz, tags: vorlage.tags, verweis: k };
+        if (vorlage.frist && vorlage.frist >= PebsWeitergeben.heute()) aufgabe.frist = vorlage.frist;
+        if (vorlage.geplant && vorlage.geplant >= PebsWeitergeben.heute()) aufgabe.geplant = vorlage.geplant;
+        const w = await hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "speichern", service_data: { aufgabe }, return_response: true });
+        const a = (w && w.response) || {};
+        if (!a.ok || !a.aufgabe) throw new Error(a.fehler || "Speichern ging nicht.");
+        r = { id: a.aufgabe.id, titel: a.aufgabe.titel };
+        PebsWeitergeben.meldung(karte, el, "Aufgabe angelegt", true);
+      } else {
+        PebsWeitergeben.meldung(karte, el, "peBs Familienaufgaben fehlt", false);
+      }
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    } finally {
+      el.disabled = false;
+    }
+    if (r && r.id) {
+      const mitVerweis = !!(hass && hass.services && hass.services.familienaufgaben && hass.services.familienaufgaben.verweise);
+      PebsWeitergeben.merken(k, { id: r.id, titel: r.titel || vorlage.titel, link: r.link || PebsWeitergeben.faLink(hass, r.id), verweis: mitVerweis });
+      PebsWeitergeben.aktualisieren(karte, k);
+      PebsWeitergeben.verweiseLaden(karte, true);
+    }
+  }
+
+  static heute() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  // Angelegte Aufgaben aus peBs Familienaufgaben (ab 1.13.0): Verweis → { id, titel, status, link } – für alle Karten
+  // der Seite zusammen, höchstens einmal je Minute (sofort = nach dem Anlegen); ohne den Dienst bleibt es beim Gerät
+  static async verweiseLaden(karte, sofort = false) {
+    const hass = karte && karte._hass;
+    if (!hass || !hass.services || !hass.services.familienaufgaben || !hass.services.familienaufgaben.verweise) return;
+    if (typeof hass.callWS !== "function") return;
+    const s = PebsWeitergeben.server || (PebsWeitergeben.server = { zeit: 0, laeuft: null, liste: null });
+    if (s.laeuft) {
+      if (!sofort) return;
+      await s.laeuft;
+    }
+    if (!sofort && Date.now() - s.zeit < 60000) return;
+    const start = Date.now();
+    s.zeit = start;
+    s.laeuft = (async () => {
+      try {
+        const w = await hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "verweise", service_data: {}, return_response: true });
+        const v = w && w.response && w.response.verweise;
+        if (v && typeof v === "object") {
+          s.liste = v;
+          s.stand = start;
+        }
+      } catch (x) {
+        /* ohne Liste: nur, was dieses Gerät sich gemerkt hat */
+      }
+    })();
+    await s.laeuft;
+    s.laeuft = null;
+    for (const kk of [...(PebsWeitergeben.karten || [])]) {
+      if (!kk.isConnected) PebsWeitergeben.karten.delete(kk);
+      else if (kk.shadowRoot && typeof kk.shadowRoot.querySelectorAll === "function") {
+        kk.shadowRoot.querySelectorAll("[data-pebs-wg-unten]").forEach((u) => PebsWeitergeben.angelegtZeigen(kk, u.dataset.pebsWgUnten));
+      }
+    }
+  }
+
+  // Aufgabe zu einem Eintrag: aus peBs Familienaufgaben (jedes Gerät), sonst was sich dieses Gerät gemerkt hat
+  static angelegt(k) {
+    const liste = PebsWeitergeben.server && PebsWeitergeben.server.liste;
+    const a = liste && liste[k];
+    if (a && a.id) return { id: a.id, titel: a.titel, link: a.link, erledigt: a.status === "erledigt" };
+    const g = PebsWeitergeben.gemerkt()[k] || null;
+    // mit Verweis angelegt, laut der Liste (geholt nach dem Anlegen) aber nicht mehr da: inzwischen gelöscht
+    if (g && (g.verweis || g.server) && liste && (PebsWeitergeben.server.stand || 0) > (g.zeit || 0)) return null;
+    return g;
+  }
+
+  static angelegtHtml(k) {
+    const a = PebsWeitergeben.angelegt(k);
+    if (!a || !a.link) return "";
+    const esc = PebsWeitergeben.esc;
+    return `<span class="pebs-wg-angelegt"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><span>Als Aufgabe angelegt: <a href="${esc(a.link)}" data-pebs-wg="oeffnen" title="In peBs Familienaufgaben öffnen">${esc(a.titel || "öffnen")}</a>${a.erledigt ? " · erledigt" : ""}</span></span>`;
+  }
+
+  // Nur den Hinweis „Als Aufgabe angelegt“ unter einer Leiste erneuern (das Frage-Feld bleibt, wie es ist)
+  static angelegtZeigen(karte, k) {
+    const w = karte.shadowRoot;
+    if (!w || typeof w.querySelectorAll !== "function") return;
+    const neu = PebsWeitergeben.angelegtHtml(k);
+    w.querySelectorAll(`[data-pebs-wg-unten="${k}"]`).forEach((u) => {
+      const alt = u.querySelector(".pebs-wg-angelegt");
+      if ((alt ? alt.outerHTML : "") === neu) return;
+      if (alt) alt.remove();
+      if (neu) u.insertAdjacentHTML("afterbegin", neu);
+    });
+  }
+
+  // Angelegte Aufgaben je Eintrag auf diesem Gerät (Browser bzw. App) – peBs Familienaufgaben gleicht den Speicher ab,
+  // daher nach 20 Sekunden neu lesen
+  static gemerkt() {
+    if (!PebsWeitergeben.liste || Date.now() - (PebsWeitergeben.listeZeit || 0) > 20000) {
+      PebsWeitergeben.listeZeit = Date.now();
+      let d = {};
+      try {
+        d = JSON.parse(window.localStorage.getItem(PebsWeitergeben.SPEICHER) || "{}") || {};
+      } catch (x) {
+        d = {};
+      }
+      PebsWeitergeben.liste = d && typeof d === "object" ? d : {};
+    }
+    return PebsWeitergeben.liste;
+  }
+
+  static merken(k, a) {
+    PebsWeitergeben.liste = null; // andere Karten haben vielleicht inzwischen etwas gemerkt
+    const d = PebsWeitergeben.gemerkt();
+    d[k] = { ...a, zeit: Date.now() };
+    const alle = Object.entries(d);
+    if (alle.length > 300) alle.sort((x, y) => (x[1].zeit || 0) - (y[1].zeit || 0)).slice(0, alle.length - 300).forEach(([n]) => delete d[n]);
+    try {
+      window.localStorage.setItem(PebsWeitergeben.SPEICHER, JSON.stringify(d));
+    } catch (x) {
+      /* ohne Speicher nur bis zum Neuladen */
+    }
+  }
+
+  // Unter den Knöpfen: angelegte Aufgabe, Hinweis nach dem Senden, Frage-Feld, Fragen mit Antworten
+  static untenHtml(karte, k, e) {
+    const esc = PebsWeitergeben.esc;
+    let html = PebsWeitergeben.angelegtHtml(k);
+    if (!e || e.fragen === false) return html;
+    const h = PebsWeitergeben.hinweise.get(k);
+    if (h && Date.now() - h.zeit < 120000) html += `<div class="pebs-wg-klein">${esc(h.text)}</div>`;
+    const f = karte.__pebsWgFrage;
+    if (f && f.k === k) html += PebsWeitergeben.formularHtml(f, k, e);
+    return html + PebsWeitergeben.fragenHtml(karte, k, e);
+  }
+
+  // Nach einer Änderung nur die Teile unter den Knöpfen neu zeichnen (die Karte selbst bleibt, wie sie ist)
+  static aktualisieren(karte, k) {
+    const w = karte.shadowRoot;
+    if (!w || typeof w.querySelectorAll !== "function") return;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    w.querySelectorAll(`[data-pebs-wg-unten="${k}"]`).forEach((u) => {
+      u.innerHTML = PebsWeitergeben.untenHtml(karte, k, e);
+    });
+  }
+
+  // ---- Claude fragen (über den peBs Assistenten)
+
+  static fragenDa(karte, e) {
+    if (!e || e.fragen === false || !e.quelle) return false;
+    const h = karte && karte._hass;
+    if (!(h && h.services && h.services.pebs_assistent && h.services.pebs_assistent.frage)) return false;
+    const c = PebsWeitergeben.fragenCache.get(e.quelle);
+    return !(c && c.darf === false);
+  }
+
+  static fragenLaden(karte, herkunft, jetzt = false) {
+    const hass = karte && karte._hass;
+    if (!hass || typeof hass.callWS !== "function") return Promise.resolve();
+    let c = PebsWeitergeben.fragenCache.get(herkunft);
+    if (!c) {
+      c = { zeit: 0, liste: [], darf: true, laedt: null, karten: new Set() };
+      PebsWeitergeben.fragenCache.set(herkunft, c);
+    }
+    c.karten.add(karte);
+    if (c.laedt) return c.laedt;
+    if (!jetzt && Date.now() - c.zeit < 120000) return Promise.resolve();
+    c.laedt = hass.callWS({ type: "pebs_assistent/fragen", herkunft }).then((r) => {
+      c.liste = (r && r.fragen) || [];
+      c.sofort = !!(r && r.sofort);
+      c.naechster = (r && r.naechster_lauf) || "";
+      c.darf = true;
+    }).catch((err) => {
+      if (err && (err.code === "unauthorized" || /unauthori/i.test(String(err.message || err.code || "")))) c.darf = false;
+    }).finally(() => {
+      c.zeit = Date.now();
+      c.laedt = null;
+      [...c.karten].forEach((kt) => {
+        if (kt.isConnected === false) {
+          c.karten.delete(kt);
+          return;
+        }
+        (kt.__pebsWg ? [...kt.__pebsWg.entries()] : []).forEach(([k, e]) => {
+          if (e.quelle === herkunft) PebsWeitergeben.aktualisieren(kt, k);
+        });
+      });
+      // Offene Fragen: in einer Minute wieder nachsehen
+      clearTimeout(c.uhr);
+      if (c.karten.size && c.liste.some((f) => (f.auftraege || []).some((x) => PebsWeitergeben.OFFEN.includes(x.status)))) {
+        c.uhr = setTimeout(() => {
+          const kt = [...c.karten].find((x) => x.isConnected !== false);
+          if (kt) PebsWeitergeben.fragenLaden(kt, herkunft, true);
+        }, 60000);
+      }
+    });
+    return c.laedt;
+  }
+
+  static fragenFormular(karte, k) {
+    const alt = karte.__pebsWgFrage;
+    karte.__pebsWgFrage = alt && alt.k === k ? null : { k, text: "", wann: "sofort" };
+    if (alt && alt.k !== k) PebsWeitergeben.aktualisieren(karte, alt.k);
+    PebsWeitergeben.aktualisieren(karte, k);
+    if (karte.__pebsWgFrage) {
+      const feld = karte.shadowRoot && karte.shadowRoot.querySelector(`[data-pebs-wg-unten="${k}"] textarea`);
+      if (feld) feld.focus();
+    }
+  }
+
+  static formularHtml(f, k, e) {
+    const esc = PebsWeitergeben.esc;
+    const c = PebsWeitergeben.fragenCache.get(e.quelle) || {};
+    const optionen = [["sofort", c.sofort === false ? "Sofort (ohne Token: beim nächsten Lauf)" : "Sofort"], ["stunden:1", "In 1 Stunde"],
+      ["stunden:3", "In 3 Stunden"], ["morgen", "Morgen früh"], ["lauf", "Mit dem nächsten Lauf"]];
+    return `<div class="pebs-wg-form"><textarea data-pebs-wg-feld="text" rows="2" placeholder="Frage an Claude zu diesem Eintrag – z. B. „Was ist das?“ oder „Was soll ich tun?“">${esc(f.text || "")}</textarea>`
+      + `<div class="pebs-wg-zeile"><select data-pebs-wg-feld="wann">${optionen.map(([w, t]) => `<option value="${w}"${w === f.wann ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`
+      + `<button type="button" class="pebs-wg-knopf" data-pebs-wg="senden" data-pebs-wg-k="${k}"><ha-icon icon="mdi:send"></ha-icon><span>Senden</span></button>`
+      + `<button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="fragen-zu" data-pebs-wg-k="${k}"><span>Abbrechen</span></button></div>`
+      + `<div class="pebs-wg-klein">Claude bekommt dazu den Text dieses Eintrags (wie bei „Kopieren“) und kann in peBs Kontoauszüge und Paperless nachsehen – nur lesend. Beantwortet wird über die Claude-Aufgabe des peBs Assistenten.</div></div>`;
+  }
+
+  static async fragenSenden(karte, el, e, k) {
+    const f = karte.__pebsWgFrage || {};
+    const feld = karte.shadowRoot && karte.shadowRoot.querySelector(`[data-pebs-wg-unten="${k}"] textarea`);
+    const text = String((feld && feld.value) || f.text || "").trim();
+    if (!text) {
+      PebsWeitergeben.meldung(karte, el, "Bitte eine Frage eingeben", false);
+      return;
+    }
+    const [wann, stunden] = String(f.wann || "sofort").split(":");
+    if (e.dom) e.text = PebsWeitergeben.bereichText(el, e);
+    el.disabled = true;
+    try {
+      const r = await karte._hass.callWS({
+        type: "call_service", domain: "pebs_assistent", service: "frage", return_response: true,
+        service_data: {
+          herkunft: e.quelle, schluessel: k, titel: PebsWeitergeben.kuerzen(e.titel || "", 160),
+          kontext: PebsWeitergeben.kuerzen([e.titel, e.text].filter(Boolean).join("\n\n"), 4000), text, wann,
+          ...(stunden ? { stunden: Number(stunden) } : {}), pfad: `${window.location.pathname}${window.location.search}`.slice(0, 300),
+        },
+      });
+      const a = (r && r.response) || {};
+      if (!a.ok) throw new Error(a.fehler || "Senden ging nicht.");
+      karte.__pebsWgFrage = null;
+      PebsWeitergeben.hinweise.set(k, { text: a.hinweis || "Gesendet.", zeit: Date.now() });
+      PebsWeitergeben.aktualisieren(karte, k);
+      await PebsWeitergeben.fragenLaden(karte, e.quelle, true);
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    } finally {
+      el.disabled = false;
+    }
+  }
+
+  static zeitText(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const heute = new Date();
+    const uhr = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === heute.toDateString()) return `heute ${uhr}`;
+    const morgen = new Date(heute.getTime() + 86400000);
+    if (d.toDateString() === morgen.toDateString()) return `morgen ${uhr}`;
+    return `${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })} ${uhr}`;
+  }
+
+  static fragenHtml(karte, k, e) {
+    const c = PebsWeitergeben.fragenCache.get(e.quelle);
+    const f = c && (c.liste || []).find((x) => x.schluessel === k);
+    if (!f || !(f.auftraege || []).length) return "";
+    const esc = PebsWeitergeben.esc;
+    const zt = PebsWeitergeben.zeitText;
+    const lauf = `beim nächsten Lauf${c.naechster ? ` (${zt(c.naechster)})` : ""}`;
+    return f.auftraege.slice(-5).map((x) => {
+      const stand = {
+        geplant: `geplant für ${zt(x.faellig)}`,
+        faellig: x.wann === "lauf" || !c.sofort ? `kommt ${lauf} dran` : "Claude wird gestartet …",
+        laeuft: `Claude arbeitet daran${x.gestartet ? ` (seit ${zt(x.gestartet)})` : ""}`,
+        beantwortet: `beantwortet ${zt(x.beantwortet)}`,
+        abgebrochen: "abgebrochen",
+        fehler: x.fehler || "nicht beantwortet",
+      }[x.status] || x.status;
+      const neu = x.status === "beantwortet" && (!x.gelesen || PebsWeitergeben.neuGezeigt.has(x.id));
+      if (x.status === "beantwortet" && !x.gelesen && !PebsWeitergeben.neuGezeigt.has(x.id)) {
+        PebsWeitergeben.neuGezeigt.add(x.id);
+        karte._hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "auftrag", service_data: { aktion: "gelesen", auftrag: x.id } }).catch(() => {});
+      }
+      const offen = PebsWeitergeben.OFFEN.includes(x.status);
+      let html = `<div class="pebs-wg-auftrag${neu ? " pebs-wg-neu" : ""}"><div class="pebs-wg-q"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><div class="pebs-wg-text">${esc(x.text)}</div><div class="pebs-wg-klein">${esc(stand)}${neu ? " · <b>neu</b>" : ""}</div></div></div>`;
+      if (x.antwort) {
+        const quellen = (x.quellen || []).map((q) => q.titel || (q.paperless_id ? `Paperless #${q.paperless_id}` : "")).filter(Boolean);
+        const wg = PebsWeitergeben.knoepfe(karte, {
+          id: `antwort:${x.id}`, titel: `Antwort von Claude: ${e.titel || ""}`, fragen: false, quelle: e.quelle, tags: e.tags,
+          aufgabe: `${e.titel || ""}: ${String(x.text || "").split("\n")[0]}`, kopieren: x.antwort,
+          text: [`Frage (${zt(x.erstellt)}):\n${x.text}`, `Antwort von Claude (${zt(x.beantwortet)}):\n${x.antwort}`, quellen.length ? `Quellen:\n${quellen.map((q) => `• ${q}`).join("\n")}` : "", `Zum Eintrag:\n${e.text || ""}`].filter(Boolean).join("\n\n"),
+        }, { kompakt: true });
+        html += `<div class="pebs-wg-a"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="pebs-wg-text">${esc(x.antwort)}</div>${quellen.length ? `<div class="pebs-wg-klein">Quellen: ${esc(quellen.join(" · "))}</div>` : ""}${wg}</div></div>`;
+      }
+      html += `<div class="pebs-wg-zeile"><button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="frage-weg" data-pebs-wg-k="${k}" data-pebs-wg-q="${esc(x.id)}" data-pebs-wg-aktion="${offen ? "abbrechen" : "entfernen"}"><span>${offen ? "Abbrechen" : "Entfernen"}</span></button></div>`;
+      return `${html}</div>`;
+    }).join("");
+  }
+
+  static async frageWeg(karte, el) {
+    const k = el.dataset.pebsWgK;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    el.disabled = true;
+    try {
+      await karte._hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "auftrag", return_response: true, service_data: { aktion: el.dataset.pebsWgAktion, auftrag: el.dataset.pebsWgQ } });
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    }
+    if (e) await PebsWeitergeben.fragenLaden(karte, e.quelle, true);
+  }
+
+  // Kurze Rückmeldung am Knopf (ist er inzwischen neu gezeichnet, am neuen)
+  static meldung(karte, el, text, ok = true) {
+    const w = karte.shadowRoot;
+    if (el && !el.isConnected && w && typeof w.querySelector === "function") {
+      el = w.querySelector(`[data-pebs-wg="${el.dataset.pebsWg}"][data-pebs-wg-k="${el.dataset.pebsWgK}"]`) || el;
+    }
+    if (!el || !el.isConnected) return;
+    if (el.__pebsWgVorher === undefined) el.__pebsWgVorher = el.innerHTML;
+    el.innerHTML = `<ha-icon icon="${ok ? "mdi:check" : "mdi:alert-circle-outline"}"></ha-icon><span>${PebsWeitergeben.esc(text)}</span>`;
+    el.classList.toggle("pebs-wg-ok", !!ok);
+    el.classList.toggle("pebs-wg-fehler", !ok);
+    clearTimeout(el.__pebsWgUhr);
+    el.__pebsWgUhr = setTimeout(() => {
+      el.innerHTML = el.__pebsWgVorher;
+      el.__pebsWgVorher = undefined;
+      el.classList.remove("pebs-wg-ok", "pebs-wg-fehler");
+    }, 2500);
+  }
+
+  static navigieren(pfad) {
+    if (!pfad) return;
+    if (/^https?:/i.test(pfad)) {
+      window.open(pfad, "_blank", "noopener");
+      return;
+    }
+    window.history.pushState(null, "", pfad);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  static esc(s) {
+    return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+}
+PebsWeitergeben.FA_KARTE = "familienaufgaben-karte";
+PebsWeitergeben.SPEICHER = "pebs-weitergeben-aufgaben";
+PebsWeitergeben.OFFEN = ["geplant", "faellig", "laeuft"];
+PebsWeitergeben.liste = null;
+PebsWeitergeben.fragenCache = new Map(); // Herkunft → { zeit, liste, darf, sofort, naechster, laedt, karten, uhr }
+PebsWeitergeben.hinweise = new Map(); // Schlüssel → Hinweis nach dem Senden
+PebsWeitergeben.neuGezeigt = new Set(); // Antworten, die beim Zeigen neu waren (bleiben bis zum Neuladen markiert)
+PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf { all:unset; box-sizing:border-box; display:inline-flex; align-items:center; gap:5px; min-height:30px;
+    padding:4px 12px; margin:0; border-radius:16px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.85rem; line-height:1.2;
+    white-space:nowrap; color:var(--primary-color, #03a9f4); background:transparent; cursor:pointer; -webkit-user-select:none; user-select:none; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf ha-icon { --mdc-icon-size:18px; width:18px; height:18px; display:inline-flex; flex:none; margin:0; color:inherit; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf:hover { background:rgba(var(--rgb-primary-color, 3, 169, 244), .08); }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:1px; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf[disabled] { opacity:.55; cursor:progress; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-ok { color:var(--success-color, #43a047); border-color:currentColor; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-fehler { color:var(--error-color, #db4437); border-color:currentColor; white-space:normal; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-leise { color:var(--secondary-text-color, #727272); }
+  .pebs-wg.pebs-wg-kompakt { margin:6px 0 0; gap:4px; }
+  .pebs-wg.pebs-wg-kompakt .pebs-wg-knopf.pebs-wg-knopf { min-height:26px; padding:2px 9px; font-size:.78rem; }
+  .pebs-wg.pebs-wg-kompakt .pebs-wg-knopf.pebs-wg-knopf ha-icon { --mdc-icon-size:16px; width:16px; height:16px; }
+  .pebs-wg .pebs-wg-unten { flex-basis:100%; min-width:0; display:flex; flex-direction:column; gap:6px; }
+  .pebs-wg .pebs-wg-unten:empty { display:none; }
+  .pebs-wg .pebs-wg-angelegt { display:flex; align-items:center; gap:6px; font-size:.82rem; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-angelegt ha-icon { --mdc-icon-size:16px; width:16px; height:16px; display:inline-flex; flex:none; margin:0; color:var(--success-color, #43a047); }
+  .pebs-wg .pebs-wg-angelegt a { color:var(--primary-color, #03a9f4); cursor:pointer; text-decoration:none; }
+  .pebs-wg .pebs-wg-klein { font-size:.78rem; line-height:1.35; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-form { display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid var(--divider-color, #ddd); border-radius:10px; }
+  .pebs-wg .pebs-wg-form textarea { box-sizing:border-box; width:100%; min-height:54px; resize:vertical; margin:0; font:inherit; font-size:.9rem;
+    padding:6px 8px; border-radius:8px; border:1px solid var(--divider-color, #ddd); background:var(--card-background-color, #fff); color:var(--primary-text-color, #212121); }
+  .pebs-wg .pebs-wg-form select { box-sizing:border-box; max-width:100%; margin:0; font:inherit; font-size:.85rem; padding:4px 6px; border-radius:8px;
+    border:1px solid var(--divider-color, #ddd); background:var(--card-background-color, #fff); color:var(--primary-text-color, #212121); }
+  .pebs-wg .pebs-wg-zeile { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .pebs-wg .pebs-wg-auftrag { border:1px solid var(--divider-color, #ddd); border-radius:10px; padding:6px 10px; font-size:.88rem; line-height:1.4; }
+  .pebs-wg .pebs-wg-auftrag.pebs-wg-neu { border-color:var(--success-color, #43a047); }
+  .pebs-wg .pebs-wg-q, .pebs-wg .pebs-wg-a { display:flex; align-items:flex-start; gap:8px; }
+  .pebs-wg .pebs-wg-q > div, .pebs-wg .pebs-wg-a > div { min-width:0; flex:1; }
+  .pebs-wg .pebs-wg-a { margin-top:6px; padding-top:6px; border-top:1px dashed var(--divider-color, #ddd); }
+  .pebs-wg .pebs-wg-q > ha-icon, .pebs-wg .pebs-wg-a > ha-icon { --mdc-icon-size:18px; width:18px; height:18px; display:inline-flex; flex:none; margin:1px 0 0; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-a > ha-icon { color:var(--primary-color, #03a9f4); }
+  .pebs-wg .pebs-wg-text { white-space:pre-line; overflow-wrap:anywhere; }
+  .pebs-wg .pebs-wg-auftrag .pebs-wg-zeile { margin-top:4px; }
+  @media print { .pebs-wg { display:none !important; } }`;
+// ------------------------------------------------------------------ Ende „Weitergeben“
+
+class PebsBvbKarte extends HTMLElement {
+  // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
+  get _sp() {
+    if (!this.__sp) this.__sp = new PebsSpeichern(this.shadowRoot);
+    return this.__sp;
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._mk = new PebsMarkieren(this.shadowRoot);
+    PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+    PebsAktualisieren.anbinden(this.shadowRoot); // animierte Aktualisieren-Knöpfe
+    this._tab = "spiel";
+    this._d = null;
+    this._fehler = null;
+    this._tabelle = "bundesliga";
+    this._torjaeger = "bl_tore";
+    this._kaderSuche = "";
+    this._kaderSort = "position";
+    this._kaderFilter = "alle";
+    this._transferStatus = "alle";
+    this._transferRichtung = "alle";
+    this._newsFilter = "alle";
+    this._newsSuche = "";
+    this._newsAnzahl = 30;
+    this._auf = new Set();
+    this._abos = null;
+    this._teile = {};
+    this._gebaut = false;
+    this.shadowRoot.addEventListener("click", (e) => this._aufKlick(e));
+    this.shadowRoot.addEventListener("input", (e) => this._aufEingabe(e));
+    this.shadowRoot.addEventListener("change", (e) => this._aufEingabe(e));
+  }
+
+  static getStubConfig() { return {}; }
+
+  setConfig(config) {
+    this._config = config || {};
+    if (this._config.tab && TABS.some((t) => t[0] === this._config.tab)) this._tab = this._config.tab;
+  }
+
+  getCardSize() { return 12; }
+
+  getGridOptions() { return { columns: "full", min_columns: 6 }; }
+
+  set hass(hass) {
+    const erst = !this._hass;
+    this._hass = hass;
+    if (!this._uhr || this._uhr.zone !== hass.config?.time_zone) this._uhr = new Uhr(hass.config?.time_zone);
+    const dunkel = !!hass.themes?.darkMode;
+    if (dunkel !== this._dunkel) { this._dunkel = dunkel; this._gebaut = false; if (this._d) this._render(); }
+    if (erst) { this._laden(); this._abonnieren(); }
+  }
+
+  connectedCallback() {
+    if (this._hass && !this._abo) this._abonnieren();
+    if (!this._ticker) this._ticker = setInterval(() => this._render(), 30000);
+  }
+
+  disconnectedCallback() {
+    if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
+    if (this._ticker) { clearInterval(this._ticker); this._ticker = null; }
+  }
+
+  async _laden() {
+    if (!this._hass) return;
+    try {
+      this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
+      this._fehler = null;
+    } catch (err) {
+      this._fehler = (err && err.message) || String(err);
+    }
+    this._render();
+  }
+
+  _abonnieren() {
+    if (!this._hass?.connection || this._abo) return;
+    this._abo = this._hass.connection.subscribeMessage(() => {
+      clearTimeout(this._neuTimer);
+      this._neuTimer = setTimeout(() => this._laden(), 400);
+    }, { type: `${DOMAIN}/abonnieren` }).catch(() => { this._abo = null; });
+  }
+
+  // ------------------------------------------------------------ Zeichnen
+
+  _render() {
+    if (!this._hass) return;
+    if (this._mk.halten(() => this._render())) return;
+    const wurzel = this.shadowRoot;
+    if (!this._gebaut) {
+      wurzel.innerHTML = `<style>${this._css()}</style><ha-card><div id="kopf"></div><div id="live"></div><nav id="tabs" class="tabs"></nav><div id="inhalt" class="inhalt"></div></ha-card>`;
+      this._teile = {};
+      this._gebaut = true;
+    }
+    this._setzen(wurzel.getElementById("kopf"), "kopf", this._kopf());
+    this._setzen(wurzel.getElementById("live"), "live", this._liveBanner());
+    this._setzen(wurzel.getElementById("tabs"), "tabs", this._tabsHtml());
+    const inhalt = wurzel.getElementById("inhalt");
+    const teile = this._fehler && !this._d ? [["fehler", this._fehlerHtml()]] : !this._d ? [["laden", `<div class="leer"><ha-icon icon="mdi:progress-clock"></ha-icon><div>Lade BVB-Infos …</div></div>`]] : this._inhalt();
+    const kennung = `${this._tab}|${teile.map((t) => t[0]).join(",")}`;
+    if (this._teile.__kennung !== kennung) {
+      inhalt.innerHTML = teile.map(([id]) => `<div data-teil="${id}"></div>`).join("");
+      this._teile = { __kennung: kennung, kopf: this._teile.kopf, live: this._teile.live, tabs: this._teile.tabs };
+    }
+    for (const [id, html] of teile) this._setzen(inhalt.querySelector(`[data-teil="${id}"]`), `t:${id}`, html);
+    this._bilderPruefen();
+  }
+
+  /* Bereich nur neu setzen, wenn sich sein HTML geändert hat und niemand gerade darin tippt (Videos laufen weiter) */
+  _setzen(el, schluessel, html) {
+    if (!el || this._teile[schluessel] === html) return;
+    const aktiv = this.shadowRoot.activeElement;
+    if (aktiv && el.contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName)) return;
+    el.innerHTML = html;
+    this._teile[schluessel] = html;
+  }
+
+  _bilderPruefen() {
+    this.shadowRoot.querySelectorAll("img[data-ersatz]").forEach((img) => {
+      if (img._pebsErsatz) return;
+      img._pebsErsatz = true;
+      const fehlt = () => img.closest(img.dataset.ersatz)?.classList.add("ohne");
+      img.addEventListener("error", fehlt);
+      if (img.complete && img.naturalWidth === 0 && img.getAttribute("src")) fehlt();
+    });
+  }
+
+  _fehlerHtml() {
+    return `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>peBs BVB-Infos antwortet nicht.</b><br>${esc(this._fehler)}<br><small>Ist die Integration eingerichtet (Einstellungen → Geräte & Dienste)?</small></div></div>`;
+  }
+
+  _kopf() {
+    const d = this._d || {};
+    const titel = this._config?.titel || "peBs BVB-Infos";
+    const n = d.naechstes;
+    const unter = n ? `Nächstes Spiel ${esc(this._uhr.relativTag(n.anpfiff))} ${esc(this._uhr.uhrzeit(n.anpfiff))} Uhr gegen ${esc(n.gegner)}` : "";
+    const webseite = linkOk(d.webseite) ? d.webseite : "https://www.bvb.de";
+    return `<div class="kopf"><div class="kopf-links"><div class="titel"><ha-icon icon="mdi:soccer"></ha-icon><span>${esc(titel)}</span></div>
+      <div class="unter">${unter}</div>
+      <div class="knoepfe"><a class="knopf flach klein" href="${esc(webseite)}" target="_blank" rel="noopener" title="Offizielle Website von Borussia Dortmund"><ha-icon icon="mdi:open-in-new"></ha-icon><span>bvb.de</span></a>
+      <button type="button" class="knopf flach klein" data-pebs-ak data-aktion="aktualisieren" title="Spielplan, Tabelle, Live-Daten, News und Videos jetzt abrufen"><ha-icon class="pebs-ak-ikon" icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button></div></div>
+      ${this._trikot()}</div>`;
+  }
+
+  _trikot() {
+    const t = (this._d || {}).trikot || {};
+    const sp = t.spieler;
+    const bild = linkOk(t.bild) ? t.bild : "";
+    const seite = linkOk(t.seite) ? t.seite : linkOk(this._d?.webseite) ? this._d.webseite : "https://www.bvb.de";
+    const nachname = sp ? String(sp.name || "").trim().split(/\s+/).pop() : "";
+    const hinweis = sp ? `Bester BVB-Spieler gegen ${sp.gegner || "den letzten Gegner"}: ${sp.name}${sp.grund ? ` – ${sp.grund}` : ""}` : `Aktuelles Trikot${t.saison ? ` ${t.saison}` : ""}`;
+    return `<a class="trikot" href="${esc(seite)}" target="_blank" rel="noopener" title="${esc(hinweis)}">
+      <div class="trikot-bild${bild ? "" : " ohne"}">${bild ? `<img src="${esc(bild)}" alt="" referrerpolicy="no-referrer" loading="lazy" data-ersatz=".trikot-bild">` : ""}<ha-icon class="trikot-ersatz" icon="mdi:tshirt-crew"></ha-icon>
+      ${sp ? `<div class="flock"><span class="flock-name">${esc(nachname.toUpperCase())}</span><span class="flock-nr">${esc(zahl(sp.nr === null || sp.nr === undefined ? "" : sp.nr)).replace("–", "")}</span></div>` : ""}</div>
+      <div class="trikot-text">${sp ? `Bester Spieler<br><b>${esc(sp.name)}</b>` : esc(t.saison ? `Trikot ${t.saison}` : "Trikot")}</div></a>`;
+  }
+
+  _liveBanner() {
+    const n = this._d?.naechstes;
+    const live = n?.live;
+    if (!n || !live || !["laeuft", "pause"].includes(live.zustand)) return "";
+    const st = live.stand || {};
+    const heim = n.heimspiel ? "BVB" : kurzName(n.gegner), gast = n.heimspiel ? kurzName(n.gegner) : "BVB";
+    const a = n.heimspiel ? st.bvb : st.gegner, b = n.heimspiel ? st.gegner : st.bvb;
+    return `<button type="button" class="live-banner" data-aktion="tab" data-tab="spiel"><span class="punkt"></span><b>LIVE</b> ${esc(live.zustand === "pause" ? "Halbzeit" : live.minute || "")} · ${esc(heim)} <b>${zahl(a)}:${zahl(b)}</b> ${esc(gast)}</button>`;
+  }
+
+  _tabsHtml() {
+    const d = this._d || {};
+    const verletzt = ((d.kader || {}).spieler || []).filter((p) => ["verletzt", "angeschlagen", "gesperrt", "krank", "fraglich", "aufbau"].includes(p.status)).length;
+    const zahlen = { kader: verletzt };
+    return TABS.map(([id, text, icon]) => `<button type="button" class="tab${this._tab === id ? " an" : ""}" data-aktion="tab" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon>${text}${zahlen[id] ? ` <span class="zahl warn" title="verletzt, angeschlagen oder gesperrt">${zahlen[id]}</span>` : ""}</button>`).join("");
+  }
+
+  _inhalt() {
+    switch (this._tab) {
+      case "letztes": return this._tabLetztes();
+      case "spielplan": return this._tabSpielplan();
+      case "tabellen": return this._tabTabellen();
+      case "torjaeger": return this._tabTorjaeger();
+      case "kader": return this._tabKader();
+      case "transfers": return this._tabTransfers();
+      case "news": return this._tabNews();
+      case "einstellungen": return this._tabEinstellungen();
+      default: return this._tabSpiel();
+    }
+  }
+
+  _erkl(titel, html) {
+    return `<details class="erkl"><summary><ha-icon icon="mdi:information-outline"></ha-icon><span>${titel}</span></summary><div class="erkl-text">${html}</div></details>`;
+  }
+
+  _leer(icon, text) { return `<div class="leer klein"><ha-icon icon="${icon}"></ha-icon><div>${text}</div></div>`; }
+
+  _stand(iso, quelle) {
+    const teile = [];
+    if (iso) teile.push(`Stand ${esc(this._uhr.vor(iso))}`);
+    if (quelle) teile.push(esc(quelle));
+    return teile.length ? `<div class="stand">${teile.join(" · ")}</div>` : "";
+  }
+
+  // ------------------------------------------------------------ Nächstes Spiel
+
+  _paarung(s, gross = false) {
+    const heimBvb = s.heimspiel;
+    const logo = linkOk(s.gegner_logo) ? `<img class="logo" src="${esc(s.gegner_logo)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : "";
+    const gegner = `<span class="team">${heimBvb ? "" : logo}${esc(s.gegner)}${heimBvb ? logo : ""}</span>`;
+    const bvb = `<span class="team bvb">Borussia Dortmund</span>`;
+    const erg = s.ergebnis && s.ergebnis.bvb !== null && s.ergebnis.bvb !== undefined ? s.ergebnis : null;
+    const mitte = erg ? `<span class="stand-gross${erg.status === "laeuft" ? " laeuft" : ""}">${heimBvb ? erg.bvb : erg.gegner}:${heimBvb ? erg.gegner : erg.bvb}</span>` : `<span class="gegen">–</span>`;
+    return `<div class="paarung${gross ? " gross" : ""}">${heimBvb ? bvb : gegner}${mitte}${heimBvb ? gegner : bvb}</div>`;
+  }
+
+  _ort(s) {
+    const teile = [s.stadion, s.ort, s.land].filter(Boolean);
+    return teile.length ? `<div class="ort"><ha-icon icon="mdi:stadium-variant"></ha-icon><span>${esc(teile.join(" · "))}${s.heimspiel ? " (Heimspiel)" : " (Auswärtsspiel)"}</span></div>` : "";
+  }
+
+  _meineArten() {
+    const abos = (this._d?.einstellungen?.abos) || [];
+    return new Set(abos.flatMap((a) => ABO_ARTEN[a] || []));
+  }
+
+  _tvListe(s) {
+    const tv = s.tv || [];
+    if (!tv.length) return this._leer("mdi:television-off", "Noch keine Angaben zur Übertragung.");
+    const meine = this._meineArten();
+    const geschaetzt = s.tv_herkunft === "geschaetzt";
+    const zeilen = tv.map((t) => {
+      const [art, icon] = TV_ART[t.art] || [t.art, "mdi:television"];
+      const meins = meine.has(t.art) || (t.art === "unklar" && (t.moeglich || []).some((m) => meine.has(m)));
+      const gratis = ["highlights", "audio"].includes(t.art);
+      const beginn = t.beginn ? `${this._uhr.relativTag(t.beginn)} ${this._uhr.uhrzeit(t.beginn)} Uhr` : "";
+      const klasse = meins && !gratis ? "meins" : gratis ? "gratis" : "";
+      return `<div class="tv ${klasse}"><ha-icon icon="${icon}"></ha-icon><div class="tv-text"><b>${esc(t.sender)}</b>${t.sicher === false ? ' <span class="chip klein-chip">vermutlich</span>' : ""}<br><small>${esc(art)}${t.live === false ? "" : " · live"}${t.hinweis ? ` · ${esc(t.hinweis)}` : ""}</small></div><div class="tv-zeit">${beginn ? `<small>Beginn</small><br>${esc(beginn)}` : ""}</div>${meins && !gratis ? '<ha-icon class="haken" icon="mdi:check-bold" title="mit deinen Abos zu sehen"></ha-icon>' : ""}</div>`;
+    }).join("");
+    const hinweis = geschaetzt ? `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>Geschätzt nach den TV-Rechten – die Claude-Recherche prüft die Sender vor dem Spiel.</span></div>` : s.tv_quelle ? `<div class="stand">Quelle: ${esc(s.tv_quelle)}${s.tv_stand ? ` · geprüft ${esc(this._uhr.vor(s.tv_stand))}` : ""}</div>` : "";
+    return `<div class="tv-liste">${zeilen}</div>${hinweis}`;
+  }
+
+  _sehbarBox(s) {
+    const w = (s.sehbar || {}).wert || "unbekannt";
+    const [titel, icon, klasse] = SEHBAR[w] || SEHBAR.unbekannt;
+    const beginn = s.sendebeginn && w !== "nein" ? `<div class="sb-beginn"><ha-icon icon="mdi:clock-start"></ha-icon>Übertragung ab <b>${esc(this._uhr.uhrzeit(s.sendebeginn))} Uhr</b> · Anpfiff ${esc(this._uhr.uhrzeit(s.anpfiff))} Uhr</div>` : "";
+    const gratis = (s.tv || []).filter((t) => ["highlights", "audio"].includes(t.art));
+    const alternativen = w !== "ja" && gratis.length ? `<div class="sb-alt">Stattdessen gratis: ${gratis.map((t) => `${esc(t.sender)}${t.beginn && t.art === "highlights" ? ` (ab ${esc(this._uhr.uhrzeit(t.beginn))} Uhr)` : ""}`).join(" · ")}</div>` : "";
+    return `<div class="sehbar ${klasse}"><ha-icon icon="${icon}"></ha-icon><div><div class="sb-titel">Kann ich das Spiel sehen? <b>${esc(titel)}</b></div><div>${esc((s.sehbar || {}).text || "")}</div>${beginn}${alternativen}</div></div>`;
+  }
+
+  _naechstesSehbar(n) {
+    const spiele = (this._d?.spiele || []).filter((s) => s.zustand === "geplant" && s.key !== n.key && (s.sehbar || {}).wert === "ja");
+    const s = spiele[0];
+    if (!s) return "";
+    return `<div class="hinweis-box gut"><ha-icon icon="mdi:television-play"></ha-icon><div><b>Nächstes Spiel, das du live sehen kannst:</b><br>${esc(this._uhr.kurz(s.anpfiff))} ${esc(this._uhr.uhrzeit(s.anpfiff))} Uhr · ${esc(s.heim)} – ${esc(s.gast)} (${esc(s.wettbewerb)}) · <b>${esc((s.sehbar.ueber || []).join(", "))}</b>${s.sendebeginn ? `, Übertragung ab ${esc(this._uhr.uhrzeit(s.sendebeginn))} Uhr` : ""}</div></div>`;
+  }
+
+  _tabSpiel() {
+    const n = this._d.naechstes;
+    if (!n) return [["leer", this._leer("mdi:calendar-blank", "Kein Spiel im Spielplan. Die Daten kommen von OpenLigaDB und der Claude-Recherche.")], ["erkl", this._erklSpiel()]];
+    const live = n.live && ["laeuft", "pause", "beendet"].includes(n.live.zustand) && n.zustand !== "geplant" ? n.live : null;
+    const kopf = `<div class="karte-spiel"><div class="wettbewerb"><ha-icon icon="mdi:trophy-outline"></ha-icon>${esc(n.wettbewerb)}${n.runde ? ` · ${esc(n.runde)}` : ""}${n.hinweis ? ` · <i>${esc(n.hinweis)}</i>` : ""}</div>
+      ${this._paarung(n, true)}
+      <div class="wann"><ha-icon icon="mdi:calendar-clock"></ha-icon><span><b>${esc(this._uhr.lang(n.anpfiff))}, ${esc(this._uhr.uhrzeit(n.anpfiff))} Uhr</b>${n.zeit_offen ? ' <span class="chip">Anstoß noch nicht genau angesetzt</span>' : ""} · Anpfiff ${esc(n.zustand === "geplant" ? this._uhr.abstand(n.anpfiff) : "läuft")}</span></div>
+      ${this._ort(n)}</div>`;
+    const teile = [["kopf", kopf]];
+    if (live) teile.push(["live", this._liveBlock(live, n)]);
+    teile.push(["sehbar", this._sehbarBox(n) + this._naechstesSehbar(n)]);
+    teile.push(["tv", `<h4><ha-icon icon="mdi:television"></ha-icon>Wo läuft das Spiel?</h4>${this._tvListe(n)}`]);
+    teile.push(["vergleich", this._vergleich(n)]);
+    teile.push(["weiter", this._wgSpiel(n)]);
+    teile.push(["erkl", this._erklSpiel()]);
+    return teile;
+  }
+
+  _wgSpiel(s) {
+    const tv = (s.tv || []).filter((t) => t.live !== false).map((t) => t.sender).join(", ");
+    const text = PebsWeitergeben.text(`${s.wettbewerb}${s.runde ? `, ${s.runde}` : ""}`, `${this._uhr.lang(s.anpfiff)}, ${this._uhr.uhrzeit(s.anpfiff)} Uhr`, [s.stadion, s.ort, s.land].filter(Boolean).join(", "), tv ? `TV: ${tv}` : "", (s.sehbar || {}).text || "");
+    return PebsWeitergeben.knoepfe(this, { id: `bvb-spiel-${s.key}`, titel: `${s.heim} – ${s.gast}`, text, quelle: HERKUNFT, aufgabe: `BVB schauen: ${s.heim} – ${s.gast}`, geplant: this._uhr.tag(s.anpfiff) });
+  }
+
+  _vergleich(n) {
+    const v = n.vergleich || null;
+    const ol = n.vergleich_ol || null;
+    const quelle = v || ol;
+    if (!quelle || !quelle.spiele) return `<h4><ha-icon icon="mdi:sword-cross"></ha-icon>Direkter Vergleich</h4>${this._leer("mdi:magnify", "Noch keine Bilanz gegen diesen Gegner – die Claude-Recherche ergänzt sie.")}`;
+    const s = quelle.siege || 0, u = quelle.unentschieden || 0, nl = quelle.niederlagen || 0, ges = quelle.spiele || s + u + nl || 1;
+    const balken = `<div class="bilanz-balken"><span class="b-s" style="width:${(s / ges) * 100}%"></span><span class="b-u" style="width:${(u / ges) * 100}%"></span><span class="b-n" style="width:${(nl / ges) * 100}%"></span></div>`;
+    const kopf = `<div class="bilanz"><div><b>${ges}</b><small>Spiele</small></div><div class="gruen"><b>${s}</b><small>Siege</small></div><div><b>${u}</b><small>Remis</small></div><div class="rot"><b>${nl}</b><small>Niederlagen</small></div><div><b>${zahl(quelle.tore)}:${zahl(quelle.gegentore)}</b><small>Tore</small></div></div>${balken}`;
+    const letzte = (quelle.letzte || []).map((x) => `<tr class="erg-${x.ausgang || ""}"><td>${esc(x.datum ? `${x.datum.slice(8, 10)}.${x.datum.slice(5, 7)}.${x.datum.slice(0, 4)}` : "")}</td><td><small>${esc(x.wettbewerb || "")}</small></td><td>${esc(x.heim)} – ${esc(x.gast)}${x.torschuetzen ? `<br><small>${esc(x.torschuetzen)}</small>` : ""}</td><td class="erg"><b>${esc(x.ergebnis)}</b></td></tr>`).join("");
+    return `<h4><ha-icon icon="mdi:sword-cross"></ha-icon>Direkter Vergleich mit ${esc(n.gegner)}${v && v.wettbewerbe ? ` <small>(${esc(v.wettbewerbe)})</small>` : ""}</h4>${kopf}
+      ${v && v.text ? `<p class="text">${esc(v.text)}</p>` : ""}
+      ${letzte ? `<div class="tabelle-rahmen"><table class="tab vergleich-tab"><thead><tr><th>Datum</th><th>Wettbewerb</th><th>Spiel</th><th>Erg.</th></tr></thead><tbody>${letzte}</tbody></table></div>` : ""}
+      ${this._stand(v ? v.stand : ol && ol.zeit, v ? v.quelle || "Claude-Recherche" : ol && ol.quelle)}`;
+  }
+
+  _liveBlock(live, s) {
+    const st = live.stand || {};
+    const titel = live.zustand === "beendet" ? "Abgepfiffen" : live.zustand === "pause" ? "Halbzeit" : `Live · ${live.minute || ""}`;
+    const ereignisse = (live.ereignisse || []).map((e) => {
+      const icon = { tor: "mdi:soccer", eigentor: "mdi:soccer", gelb: "mdi:card", rot: "mdi:card", wechsel: "mdi:swap-vertical", elfmeter_verschossen: "mdi:close-circle-outline" }[e.art] || "mdi:circle-small";
+      const klasse = `${e.team === "bvb" ? "bvb" : "fremd"} art-${e.art}`;
+      const text = e.art === "wechsel" ? (e.spieler || []).join(" ↔ ") : `${(e.spieler || []).join(", ")}${e.elfmeter && e.art === "tor" ? " (Elfmeter)" : ""}${e.art === "eigentor" ? " (Eigentor)" : ""}`;
+      return `<div class="ereignis ${klasse}"><span class="min">${esc(e.minute)}</span><ha-icon icon="${icon}"></ha-icon><span>${esc(text || e.text)}</span></div>`;
+    }).join("");
+    return `<div class="live-block"><div class="live-kopf"><span class="punkt${live.zustand === "beendet" ? " aus" : ""}"></span><b>${esc(titel)}</b><span class="live-stand">BVB ${zahl(st.bvb)} : ${zahl(st.gegner)} ${esc(kurzName(s.gegner))}</span></div>
+      ${ereignisse ? `<div class="ereignisse">${ereignisse}</div>` : ""}
+      ${this._statistik(live.statistik || [], s)}
+      ${this._aufstellung(live.aufstellung || [])}
+      <div class="stand">ESPN · ${esc(this._uhr.vor(live.zeit))}${live.zuschauer ? ` · ${Number(live.zuschauer).toLocaleString("de-DE")} Zuschauer` : ""}</div></div>`;
+  }
+
+  _statistik(stat, s) {
+    if (!stat.length) return "";
+    const zeilen = stat.map((x) => {
+      const a = parseFloat(String(x.bvb).replace(",", ".")), b = parseFloat(String(x.gegner).replace(",", "."));
+      const summe = (isNaN(a) ? 0 : a) + (isNaN(b) ? 0 : b);
+      const anteil = summe > 0 && !isNaN(a) ? (a / summe) * 100 : 50;
+      const e = x.einheit ? ` ${x.einheit}` : "";
+      return `<div class="st-zeile"><div class="st-werte"><b>${esc(x.bvb)}${e}</b><span>${esc(x.name)}</span><b>${esc(x.gegner)}${e}</b></div><div class="st-balken"><span style="width:${anteil}%"></span></div></div>`;
+    }).join("");
+    return `<div class="statistik"><div class="st-teams"><span>BVB</span><span>${esc(kurzName(s.gegner))}</span></div>${zeilen}</div>`;
+  }
+
+  _aufstellung(liste) {
+    if (!liste.length) return "";
+    const start = liste.filter((p) => p.startelf), bank = liste.filter((p) => !p.startelf && p.eingewechselt);
+    const p = (x) => `<span class="spieler-chip">${x.nr !== null && x.nr !== undefined ? `<b>${esc(x.nr)}</b> ` : ""}${esc(x.name)}${x.tore ? ` ${"⚽".repeat(Math.min(x.tore, 4))}` : ""}${x.vorlagen ? " 🅰" : ""}${x.gelb ? ' <span class="karte gelb"></span>' : ""}${x.rot ? ' <span class="karte rot"></span>' : ""}${x.ausgewechselt ? " ↓" : ""}${x.eingewechselt ? " ↑" : ""}</span>`;
+    return `<div class="aufstellung"><small>Startelf</small><div class="chips">${start.map(p).join("")}</div>${bank.length ? `<small>Eingewechselt</small><div class="chips">${bank.map(p).join("")}</div>` : ""}</div>`;
+  }
+
+  _erklSpiel() {
+    return this._erkl("So funktioniert „Nächstes Spiel“", `
+      <p><b>Kann ich das Spiel sehen?</b> Grün heißt: Es läuft live bei einem Sender, den du hast (in den Einstellungen: Free-TV und Prime Video). Gelb heißt: vielleicht – z. B. weil Prime Video in der Champions League erst kurzfristig ein Dienstagsspiel auswählt oder der Sender nur geschätzt ist. Rot heißt: nur bei Sky, DAZN oder einem anderen Abo. Darunter steht, was du stattdessen gratis sehen oder hören kannst (Sportschau, Radio).</p>
+      <p><b>Sender und Sendebeginn</b> recherchiert die Claude-Aufgabe (täglich und 36 Stunden vor jedem Spiel noch einmal). Solange das noch fehlt, schätzt die Integration nach den TV-Rechten – das steht dann als „vermutlich“ da. Ein ✓ steht bei allem, was du mit deinen Abos sehen kannst.</p>
+      <p><b>Ort und Land</b> kommen aus OpenLigaDB bzw. der Recherche, die Anstoßzeit in der Bundesliga direkt von OpenLigaDB (ändert sich, sobald die DFL ein Spiel neu ansetzt).</p>
+      <p><b>Live:</b> Ab 30 Minuten vor dem Anpfiff holt die Integration jede Minute Stand, Tore, Karten, Wechsel, Statistik und Aufstellung (ESPN). Oben erscheint dann auf allen Reitern ein roter LIVE-Streifen.</p>
+      <p><b>Direkter Vergleich:</b> Bilanz und letzte Duelle über alle Wettbewerbe aus der Recherche; solange die fehlt, die Bundesliga-Duelle aus OpenLigaDB.</p>
+      <p>Mit <b>Kopieren, Teilen, Als Aufgabe</b> kannst du das Spiel weitergeben – „Als Aufgabe“ legt in peBs Familienaufgaben einen Termin zum Schauen an.</p>`);
+  }
+
+  // ------------------------------------------------------------ Letztes Spiel
+
+  _tabLetztes() {
+    const l = this._d.letztes;
+    if (!l) return [["leer", this._leer("mdi:history", "Noch kein beendetes Spiel.")], ["erkl", this._erklLetztes()]];
+    const b = l.bericht || {};
+    const tore = (b.torschuetzen && b.torschuetzen.length ? b.torschuetzen.map((t) => ({ minute: t.minute, name: t.name, team: t.team, zusatz: [t.art, t.vorlage ? `Vorlage ${t.vorlage}` : ""].filter(Boolean).join(", ") }))
+      : (l.tore || []).length ? l.tore.map((t) => ({ minute: t.minute, name: t.name, team: t.team, zusatz: [t.elfmeter ? "Elfmeter" : "", t.eigentor ? "Eigentor" : ""].filter(Boolean).join(", ") }))
+        : ((l.live || {}).ereignisse || []).filter((e) => ["tor", "eigentor"].includes(e.art)).map((e) => ({ minute: e.minute, name: (e.spieler || [])[0] || "", team: e.team, zusatz: e.elfmeter ? "Elfmeter" : e.art === "eigentor" ? "Eigentor" : "" })));
+    const toreHtml = tore.length ? `<div class="tore">${tore.map((t) => `<div class="tor ${t.team === "bvb" ? "bvb" : "fremd"}"><ha-icon icon="mdi:soccer"></ha-icon><span class="min">${esc(String(t.minute ?? "").replace(/'?$/, "'"))}</span><span>${esc(t.name)}${t.zusatz ? ` <small>(${esc(t.zusatz)})</small>` : ""}</span></div>`).join("")}</div>` : "";
+    const halb = (l.ergebnis || {}).halbzeit || b.halbzeit;
+    const kopf = `<div class="karte-spiel"><div class="wettbewerb"><ha-icon icon="mdi:trophy-outline"></ha-icon>${esc(l.wettbewerb)}${l.runde ? ` · ${esc(l.runde)}` : ""} · ${esc(this._uhr.lang(l.anpfiff))}</div>${this._paarung(l, true)}${halb ? `<div class="halbzeit">Halbzeit ${esc(halb)}</div>` : ""}${this._ort(l)}${toreHtml}</div>`;
+    const teile = [["kopf", kopf], ["video", this._video(l)]];
+    if (l.bester) teile.push(["bester", `<div class="hinweis-box gut"><ha-icon icon="mdi:star-circle"></ha-icon><div><b>Bester BVB-Spieler: ${l.bester.nr !== null && l.bester.nr !== undefined ? `#${esc(l.bester.nr)} ` : ""}${esc(l.bester.name)}</b>${l.bester.grund ? `<br><small>${esc(l.bester.grund)}</small>` : ""}</div></div>`]);
+    teile.push(["noten", this._noten(b)]);
+    const stat = ((l.live || {}).statistik || []).length ? l.live.statistik : b.statistik || [];
+    if (stat.length) teile.push(["statistik", `<h4><ha-icon icon="mdi:chart-bar"></ha-icon>Statistik</h4>${this._statistik(stat, l)}${this._stand(null, (l.live || {}).statistik?.length ? "ESPN" : "Claude-Recherche")}`]);
+    if ((l.live || {}).aufstellung?.length) teile.push(["aufstellung", `<h4><ha-icon icon="mdi:account-group"></ha-icon>Aufstellung</h4>${this._aufstellung(l.live.aufstellung)}`]);
+    if (b.bericht) teile.push(["bericht", `<h4><ha-icon icon="mdi:text-box-outline"></ha-icon>Spielbericht</h4><p class="text">${esc(b.bericht)}</p>${(b.quellen || []).length ? `<div class="stand">Quellen: ${esc(b.quellen.join(" · "))}</div>` : ""}`]);
+    const erg = l.ergebnis || {};
+    teile.push(["weiter", PebsWeitergeben.knoepfe(this, { id: `bvb-letztes-${l.key}`, titel: `${l.heim} – ${l.gast} ${erg.bvb !== undefined ? (l.heimspiel ? `${erg.bvb}:${erg.gegner}` : `${erg.gegner}:${erg.bvb}`) : ""}`.trim(), text: PebsWeitergeben.text(`${l.wettbewerb}, ${this._uhr.lang(l.anpfiff)}`, tore.map((t) => `${t.minute}' ${t.name}`).join(", "), l.bester ? `Bester Spieler: ${l.bester.name}` : "", b.bericht || "", l.video?.url ? `Video: ${l.video.url}` : ""), quelle: HERKUNFT, fragen: true })]);
+    teile.push(["erkl", this._erklLetztes()]);
+    return teile;
+  }
+
+  _video(l) {
+    const v = l.video;
+    if (!v || !linkOk(v.url)) {
+      return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4>${this._leer("mdi:movie-search-outline", "Noch kein offizielles, kostenloses Video zu diesem Spiel. Es wird automatisch gesucht (DAZN, Sky, Sportschau …), sobald es erscheint.")}`;
+    }
+    const id = youtubeId(v.url);
+    const titel = `<div class="video-titel"><b>${esc(v.titel || "Zusammenfassung")}</b><br><small>${esc(v.quelle || "")}${v.datum ? ` · ${esc(this._uhr.vor(v.datum))}` : ""} · <a href="${esc(v.url)}" target="_blank" rel="noopener">öffnen ↗</a></small></div>`;
+    if (id) {
+      return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4><div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${titel}`;
+    }
+    return `<h4><ha-icon icon="mdi:movie-open-outline"></ha-icon>Zusammenfassung</h4><a class="video-link" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
+  }
+
+  _noten(b) {
+    const noten = (b.noten || []).slice();
+    if (!noten.length) return `<h4><ha-icon icon="mdi:star-half-full"></ha-icon>Noten und Bewertungen</h4>${this._leer("mdi:timer-sand", "Noch keine Noten – die Claude-Aufgabe holt sie nach dem Spiel (kicker-Noten erscheinen meist 1–2 Stunden nach Abpfiff).")}`;
+    noten.sort((a, b2) => (a.note ?? 9) - (b2.note ?? 9) || (b2.bewertung ?? 0) - (a.bewertung ?? 0));
+    const notenKlasse = (n) => (n === null || n === undefined ? "" : n <= 2 ? "gut" : n <= 3.5 ? "mittel" : "schlecht");
+    const bewKlasse = (n) => (n === null || n === undefined ? "" : n >= 7.5 ? "gut" : n >= 6.5 ? "mittel" : "schlecht");
+    const zeilen = noten.map((n) => `<tr><td class="nr">${esc(zahl(n.nr)).replace("–", "")}</td><td>${esc(n.name)}${n.text ? `<br><small>${esc(n.text)}</small>` : ""}</td><td class="wert"><span class="note ${notenKlasse(n.note)}">${n.note !== null && n.note !== undefined ? komma(n.note) : "–"}</span></td><td class="wert"><span class="note ${bewKlasse(n.bewertung)}">${n.bewertung !== null && n.bewertung !== undefined ? komma(n.bewertung) : "–"}</span></td><td class="wert">${zahl(n.minuten)}</td><td class="wert">${n.tore || ""}</td><td class="wert">${n.vorlagen || ""}</td></tr>`).join("");
+    return `<h4><ha-icon icon="mdi:star-half-full"></ha-icon>Noten und Bewertungen</h4><div class="tabelle-rahmen"><table class="tab"><thead><tr><th>Nr</th><th>Spieler</th><th title="kicker-Note 1–6">Note</th><th title="Bewertung 0–10">Bew.</th><th>Min</th><th>T</th><th>V</th></tr></thead><tbody>${zeilen}</tbody></table></div>${this._stand(b.stand, b.noten_quelle)}`;
+  }
+
+  _erklLetztes() {
+    return this._erkl("So funktioniert „Letztes Spiel“", `
+      <p><b>Ergebnis und Tore</b> kommen sofort nach Abpfiff (Bundesliga: OpenLigaDB, sonst ESPN), die <b>Statistik</b> (Ballbesitz, Schüsse, Ecken …) und die <b>Aufstellung</b> von ESPN.</p>
+      <p><b>Noten und Bewertungen:</b> Nach dem Spiel holt die Claude-Aufgabe die kicker-Noten (1 = sehr gut, 6 = ungenügend; grün bis 2,0) und eine Bewertung von 0 bis 10 (z. B. FotMob; grün ab 7,5). Der <b>beste BVB-Spieler</b> erscheint mit Name und Rückennummer oben rechts auf dem Trikot.</p>
+      <p><b>Video:</b> Sobald ein offizieller, kostenloser Sender (DAZN, Sky, Sportschau, ZDF, Prime Video, Bundesliga oder der BVB selbst) eine Zusammenfassung veröffentlicht, wird sie hier eingebettet – nie Videos von Privatleuten. Die Integration schaut nach dem Spiel alle 10 Minuten in die YouTube-Kanäle dieser Sender; die Claude-Aufgabe sucht zusätzlich auf sportschau.de und zdf.de.</p>`);
+  }
+
+  // ------------------------------------------------------------ Spielplan
+
+  _sehbarIcon(s) {
+    const w = (s.sehbar || {}).wert || "unbekannt";
+    const [titel, icon, klasse] = SEHBAR[w] || SEHBAR.unbekannt;
+    return `<ha-icon class="sb-icon ${klasse}" icon="${icon}" title="${esc(titel)}"></ha-icon>`;
+  }
+
+  _tabSpielplan() {
+    const spiele = this._d.spiele || [];
+    if (!spiele.length) return [["leer", this._leer("mdi:calendar-blank", "Noch kein Spielplan.")], ["erkl", this._erklSpielplan()]];
+    const kommend = spiele.filter((s) => s.zustand !== "beendet");
+    const vorbei = spiele.filter((s) => s.zustand === "beendet").slice().reverse();
+    const zeile = (s) => {
+      const auf = this._auf.has(s.key);
+      const erg = s.ergebnis && s.ergebnis.bvb !== null && s.ergebnis.bvb !== undefined ? s.ergebnis : null;
+      const ausgang = erg ? (erg.bvb > erg.gegner ? "S" : erg.bvb < erg.gegner ? "N" : "U") : "";
+      const rechts = erg ? `<span class="erg-chip erg-${ausgang}">${s.heimspiel ? erg.bvb : erg.gegner}:${s.heimspiel ? erg.gegner : erg.bvb}</span>` : this._sehbarIcon(s);
+      const tvKurz = !erg ? (s.tv || []).filter((t) => t.live !== false).map((t) => t.sender).join(" · ") : "";
+      return `<div class="sp${auf ? " auf" : ""}"><button type="button" class="sp-zeile" data-aktion="spiel-auf" data-key="${esc(s.key)}">
+        <div class="sp-datum"><b>${esc(this._uhr.kurz(s.anpfiff))}</b><small>${esc(this._uhr.uhrzeit(s.anpfiff))}${s.zeit_offen ? "?" : ""}</small></div>
+        <div class="sp-text"><div>${s.heimspiel ? "<b>BVB</b> – " + esc(s.gegner) : esc(s.gegner) + " – <b>BVB</b>"}</div><small>${esc(s.wettbewerb)}${s.runde ? ` · ${esc(s.runde)}` : ""}${tvKurz ? ` · ${esc(tvKurz)}` : ""}</small></div>
+        <div class="sp-rechts">${rechts}</div></button>
+        ${auf ? `<div class="sp-details">${this._ort(s)}${!erg || s.zustand !== "beendet" ? this._sehbarBox(s) + this._tvListe(s) : ""}${this._wgSpiel(s)}</div>` : ""}</div>`;
+    };
+    return [
+      ["kommend", `<h4><ha-icon icon="mdi:calendar-arrow-right"></ha-icon>Kommende Spiele</h4>${kommend.length ? `<div class="spielplan">${kommend.map(zeile).join("")}</div>` : this._leer("mdi:calendar-blank", "Keine kommenden Spiele bekannt.")}`],
+      ["vorbei", vorbei.length ? `<h4><ha-icon icon="mdi:calendar-check"></ha-icon>Letzte Ergebnisse</h4><div class="spielplan">${vorbei.map(zeile).join("")}</div>` : ""],
+      ["erkl", this._erklSpielplan()],
+    ];
+  }
+
+  _erklSpielplan() {
+    return this._erkl("So funktioniert der Spielplan", `
+      <p>Alle Spiele der Profis: Bundesliga direkt von OpenLigaDB (alle 30 Minuten, am Spieltag alle 5 Minuten), Champions League, DFB-Pokal, Supercup und Testspiele aus der täglichen Claude-Recherche.</p>
+      <p>Rechts siehst du, ob du ein Spiel sehen kannst: <ha-icon class="sb-icon gut" icon="mdi:check-circle"></ha-icon> ja, <ha-icon class="sb-icon warnung" icon="mdi:help-circle"></ha-icon> vielleicht, <ha-icon class="sb-icon fehler" icon="mdi:close-circle"></ha-icon> nein, <ha-icon class="sb-icon info" icon="mdi:help-circle-outline"></ha-icon> noch unklar. Antippen klappt Ort, Sender und Sendebeginn auf. Ein „?“ hinter der Uhrzeit heißt: noch nicht genau angesetzt.</p>`);
+  }
+
+  // ------------------------------------------------------------ Tabellen
+
+  _tabTabellen() {
+    const t = this._d.tabellen || {};
+    const wahl = [["bundesliga", "Bundesliga"], ...(t.champions_league ? [["champions_league", "Champions League"]] : [])];
+    if (!wahl.some((w) => w[0] === this._tabelle)) this._tabelle = "bundesliga";
+    const chips = `<div class="pchips">${wahl.map(([id, text]) => `<button type="button" class="pchip${this._tabelle === id ? " an" : ""}" data-aktion="tabelle" data-wert="${id}">${text}</button>`).join("")}</div>`;
+    const tab = t[this._tabelle] || {};
+    const zeilen = tab.zeilen || [];
+    if (!zeilen.length) return [["wahl", chips], ["tabelle", this._leer("mdi:table-off", "Noch keine Tabelle.")], ["erkl", this._erklTabellen()]];
+    const zone = (p) => {
+      if (this._tabelle === "bundesliga") return p <= 4 ? "cl" : p === 5 ? "el" : p === 6 ? "conf" : p === 16 ? "rel" : p >= 17 ? "ab" : "";
+      return p <= 8 ? "cl" : p <= 24 ? "el" : "ab";
+    };
+    const html = zeilen.map((z) => `<tr class="${z.bvb ? "bvb-zeile" : ""} zone-${zone(z.platz)}"><td class="nr">${z.platz}</td><td>${linkOk(z.logo) ? `<img class="logo" src="${esc(z.logo)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ""}${esc(z.team)}</td><td class="wert">${zahl(z.spiele)}</td><td class="wert schmal">${zahl(z.siege)}</td><td class="wert schmal">${zahl(z.unentschieden)}</td><td class="wert schmal">${zahl(z.niederlagen)}</td><td class="wert">${zahl(z.tore)}:${zahl(z.gegentore)}</td><td class="wert">${z.diff > 0 ? "+" : ""}${zahl(z.diff)}</td><td class="wert"><b>${zahl(z.punkte)}</b></td></tr>`).join("");
+    const legende = this._tabelle === "bundesliga" ? `<div class="legende"><span class="zone-cl">Champions League</span><span class="zone-el">Europa League</span><span class="zone-conf">Conference League</span><span class="zone-rel">Relegation</span><span class="zone-ab">Abstieg</span></div>` : `<div class="legende"><span class="zone-cl">Achtelfinale</span><span class="zone-el">Play-offs</span><span class="zone-ab">ausgeschieden</span></div>`;
+    const stand = this._tabelle === "bundesliga" ? this._stand(tab.stand, "OpenLigaDB") : this._stand(tab.zeit, tab.stand || "Claude-Recherche");
+    return [["wahl", chips], ["tabelle", `<div class="tabelle-rahmen"><table class="tab liga"><thead><tr><th>Pl</th><th>Verein</th><th>Sp</th><th class="schmal">S</th><th class="schmal">U</th><th class="schmal">N</th><th>Tore</th><th>Diff</th><th>Pkt</th></tr></thead><tbody>${html}</tbody></table></div>${legende}${stand}`], ["erkl", this._erklTabellen()]];
+  }
+
+  _erklTabellen() {
+    return this._erkl("So funktionieren die Tabellen", `<p>Die <b>Bundesliga-Tabelle</b> kommt direkt von OpenLigaDB und ist am Spieltag nach wenigen Minuten aktuell. Die <b>Champions-League-Tabelle</b> (Ligaphase: Platz 1–8 direkt im Achtelfinale, 9–24 Play-offs) recherchiert die Claude-Aufgabe täglich, solange der BVB in einer Ligaphase spielt. Die BVB-Zeile ist hervorgehoben.</p>`);
+  }
+
+  // ------------------------------------------------------------ Torjäger
+
+  _tabTorjaeger() {
+    const t = this._d.torjaeger || {};
+    const wahl = [["bl_tore", "Bundesliga: Tore"], ["bl_scorer", "Bundesliga: Scorer"], ["bvb_tore", "BVB: Tore"], ["bvb_scorer", "BVB: Scorer"]];
+    const chips = `<div class="pchips">${wahl.map(([id, text]) => `<button type="button" class="pchip${this._torjaeger === id ? " an" : ""}" data-aktion="torjaeger" data-wert="${id}">${text}</button>`).join("")}</div>`;
+    let liste = [], scorer = false, intern = false, stand = "";
+    const bvb = t.bvb || {};
+    if (this._torjaeger === "bl_tore") { liste = t.bundesliga_tore || []; stand = this._stand(this._d.tabellen?.bundesliga?.stand, "OpenLigaDB, ohne Eigentore"); }
+    if (this._torjaeger === "bl_scorer") { liste = t.bundesliga_scorer || []; scorer = true; stand = this._stand(t.scorer_stand, t.scorer_quelle || "Claude-Recherche"); }
+    if (this._torjaeger === "bvb_tore") { liste = bvb.tore || []; intern = true; stand = this._stand(null, `${bvb.wettbewerb || ""}${bvb.quelle === "openliga" ? " · aus den Bundesliga-Toren (OpenLigaDB)" : " · aus dem Kader der Claude-Recherche"}`); }
+    if (this._torjaeger === "bvb_scorer") { liste = bvb.scorer || []; scorer = true; intern = true; stand = this._stand(null, `${bvb.wettbewerb || ""} · aus dem Kader der Claude-Recherche`); }
+    if (!liste.length) {
+      const text = this._torjaeger === "bvb_scorer" && bvb.quelle === "openliga" ? "Vorlagen kennt erst die Claude-Recherche (Kader mit Toren und Vorlagen)." : "Noch keine Liste.";
+      return [["wahl", chips], ["liste", this._leer("mdi:soccer", text)], ["erkl", this._erklTorjaeger()]];
+    }
+    const zeilen = liste.map((e) => `<tr class="${e.bvb || intern ? "bvb-zeile" : ""}"><td class="nr">${zahl(e.platz)}</td><td>${intern && e.nr !== undefined && e.nr !== null ? `<small>#${esc(e.nr)}</small> ` : ""}${esc(e.name)}${!intern && e.verein ? `<br><small>${esc(e.verein)}</small>` : ""}</td>${scorer ? `<td class="wert"><b>${zahl(e.scorer)}</b></td>` : ""}<td class="wert">${scorer ? zahl(e.tore) : `<b>${zahl(e.tore)}</b>`}</td>${scorer ? `<td class="wert">${zahl(e.vorlagen)}</td>` : e.elfmeter ? `<td class="wert"><small>${e.elfmeter} Elfm.</small></td>` : "<td></td>"}${e.spiele !== undefined && e.spiele !== null ? `<td class="wert"><small>${e.spiele} Sp.</small></td>` : "<td></td>"}</tr>`).join("");
+    const kopf = `<tr><th>Pl</th><th>Spieler</th>${scorer ? "<th>Scorer</th>" : ""}<th>Tore</th><th>${scorer ? "Vorl." : ""}</th><th></th></tr>`;
+    return [["wahl", chips], ["liste", `<div class="tabelle-rahmen"><table class="tab"><thead>${kopf}</thead><tbody>${zeilen}</tbody></table></div>${stand}`], ["erkl", this._erklTorjaeger()]];
+  }
+
+  _erklTorjaeger() {
+    return this._erkl("So funktionieren Torjäger und Scorer", `<p><b>Bundesliga: Tore</b> zählt die Integration selbst aus allen Bundesliga-Spielen (OpenLigaDB, ohne Eigentore, mit Elfmetern). <b>Scorer</b> = Tore + Vorlagen; die Liga-Scorerliste recherchiert die Claude-Aufgabe täglich.</p><p><b>BVB intern</b> zeigt nur BVB-Spieler – aus dem Kader der Recherche über alle Wettbewerbe. Solange der fehlt, stehen dort die Bundesliga-Tore aus OpenLigaDB.</p>`);
+  }
+
+  // ------------------------------------------------------------ Kader
+
+  _tabKader() {
+    const k = this._d.kader;
+    if (!k || !(k.spieler || []).length) return [["leer", this._leer("mdi:account-group-outline", "Noch kein Kader – die Claude-Aufgabe recherchiert ihn täglich.")], ["erkl", this._erklKader()]];
+    const werkzeug = `<div class="werkzeug"><div class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input type="search" data-feld="kader-suche" placeholder="Spieler, Nation, Position suchen" value="${esc(this._kaderSuche)}"></div>
+      <div class="pchips">${[["alle", "Alle"], ["ausfall", "Verletzt & angeschlagen"]].map(([id, t]) => `<button type="button" class="pchip${this._kaderFilter === id ? " an" : ""}" data-aktion="kader-filter" data-wert="${id}">${t}</button>`).join("")}
+      <select data-feld="kader-sort" class="auswahl">${[["position", "nach Position"], ["nr", "nach Nummer"], ["tore", "nach Toren"], ["scorer", "nach Scorerpunkten"], ["spiele", "nach Spielen"], ["alter", "nach Alter"], ["status", "nach Status"]].map(([id, t]) => `<option value="${id}"${this._kaderSort === id ? " selected" : ""}>${t}</option>`).join("")}</select></div></div>`;
+    return [["werkzeug", werkzeug], ["liste", this._kaderListe()], ["erkl", this._erklKader()]];
+  }
+
+  _kaderListe() {
+    const k = this._d.kader || {};
+    const q = norm(this._kaderSuche.trim());
+    let spieler = (k.spieler || []).filter((p) => !q || norm([p.name, p.nation, p.position, p.nr].join(" ")).includes(q));
+    if (this._kaderFilter === "ausfall") spieler = spieler.filter((p) => p.status !== "fit");
+    const sortieren = {
+      nr: (a, b) => (a.nr ?? 999) - (b.nr ?? 999), tore: (a, b) => (b.tore ?? 0) - (a.tore ?? 0) || (b.vorlagen ?? 0) - (a.vorlagen ?? 0),
+      scorer: (a, b) => ((b.tore ?? 0) + (b.vorlagen ?? 0)) - ((a.tore ?? 0) + (a.vorlagen ?? 0)), spiele: (a, b) => (b.spiele ?? 0) - (a.spiele ?? 0),
+      alter: (a, b) => (a.alter ?? 99) - (b.alter ?? 99), status: (a, b) => Number(a.status === "fit") - Number(b.status === "fit"),
+      position: (a, b) => (POSITIONEN.indexOf(a.position) + 1 || 9) - (POSITIONEN.indexOf(b.position) + 1 || 9) || (a.nr ?? 999) - (b.nr ?? 999),
+    };
+    spieler = spieler.slice().sort(sortieren[this._kaderSort] || sortieren.position);
+    if (!spieler.length) return this._leer("mdi:account-search-outline", "Kein Spieler passt.");
+    const zeile = (p) => {
+      const [st, icon, klasse] = STATUS[p.status] || STATUS.fraglich;
+      const status = `<span class="status ${klasse}"><ha-icon icon="${icon}"></ha-icon>${esc(st)}</span>${p.status_text ? `<br><small>${esc(p.status_text)}</small>` : ""}${p.rueckkehr && p.status !== "fit" ? `<br><small>Rückkehr: ${esc(p.rueckkehr)}</small>` : ""}`;
+      return `<tr class="${p.status !== "fit" ? "ausfall" : ""}"><td class="nr"><b>${esc(zahl(p.nr)).replace("–", "")}</b></td><td><b>${esc(p.name)}</b>${p.kapitaen ? ' <span class="chip" title="Kapitän">C</span>' : ""}<br><small>${esc([p.position, p.nation, p.vertrag_bis ? `Vertrag bis ${p.vertrag_bis}` : ""].filter(Boolean).join(" · "))}</small></td><td class="wert">${zahl(p.alter)}</td><td class="wert">${zahl(p.spiele)}</td><td class="wert">${zahl(p.tore)}</td><td class="wert">${zahl(p.vorlagen)}</td><td>${status}</td></tr>`;
+    };
+    const kopf = `<thead><tr><th>Nr</th><th>Spieler</th><th>Alter</th><th>Sp</th><th>T</th><th>V</th><th>Gesundheit</th></tr></thead>`;
+    let html;
+    if (this._kaderSort === "position") {
+      html = POSITIONEN.concat([""]).map((pos) => {
+        const gruppe = spieler.filter((p) => (pos ? p.position === pos : !POSITIONEN.includes(p.position)));
+        return gruppe.length ? `<tr class="gruppe"><td colspan="7">${esc(pos || "Sonstige")} (${gruppe.length})</td></tr>${gruppe.map(zeile).join("")}` : "";
+      }).join("");
+    } else html = spieler.map(zeile).join("");
+    const ausfaelle = (k.spieler || []).filter((p) => p.status !== "fit").length;
+    return `<div class="kader-kopf"><span><b>${(k.spieler || []).length}</b> Spieler${k.trainer ? ` · Trainer: <b>${esc(k.trainer)}</b>` : ""}</span><span class="${ausfaelle ? "orange" : "gruen"}">${ausfaelle ? `${ausfaelle} nicht fit` : "alle fit"}</span></div>
+      <div class="tabelle-rahmen"><table class="tab kader">${kopf}<tbody>${html}</tbody></table></div>${this._stand(k.stand, `${k.wettbewerb ? `Zahlen: ${k.wettbewerb}` : ""}${k.quelle ? ` · ${k.quelle}` : ""}`)}`;
+  }
+
+  _erklKader() {
+    return this._erkl("So funktioniert der Kader", `<p>Der komplette Profikader mit Rückennummer, Alter, Einsätzen, Toren und Vorlagen der laufenden Saison und dem <b>Gesundheitszustand</b> (fit, angeschlagen, verletzt mit voraussichtlicher Rückkehr, gesperrt …). Die Claude-Aufgabe recherchiert ihn jeden Tag (bvb.de, Pressekonferenz, kicker, LigaInsider). Die Zahl am Reiter zeigt, wie viele Spieler gerade nicht fit sind.</p><p>Suchen, sortieren (Position, Nummer, Tore, Scorer, Spiele, Alter, Status) und mit „Verletzt & angeschlagen“ nur die Ausfälle zeigen. Das ✕ im Suchfeld leert es.</p>`);
+  }
+
+  // ------------------------------------------------------------ Transfers
+
+  _tabTransfers() {
+    const t = this._d.transfers;
+    if (!t || !(t.liste || []).length) return [["leer", this._leer("mdi:swap-horizontal", "Noch keine Transfers – die Claude-Aufgabe recherchiert sie täglich.")], ["erkl", this._erklTransfers()]];
+    const fixe = ["fix", "verlaengert", "leihe", "kaufoption"];
+    const chips = `<div class="pchips">${[["alle", "Alle"], ["fix", "Sicher"], ["geruecht", "Gerüchte"]].map(([id, x]) => `<button type="button" class="pchip${this._transferStatus === id ? " an" : ""}" data-aktion="transfer-status" data-wert="${id}">${x}</button>`).join("")}<span class="trenner"></span>${[["alle", "Zu- & Abgänge"], ["zugang", "Zugänge"], ["abgang", "Abgänge"]].map(([id, x]) => `<button type="button" class="pchip${this._transferRichtung === id ? " an" : ""}" data-aktion="transfer-richtung" data-wert="${id}">${x}</button>`).join("")}</div>`;
+    const liste = (t.liste || []).filter((e) => (this._transferStatus === "alle" || (this._transferStatus === "fix" ? fixe.includes(e.status) : !fixe.includes(e.status))) && (this._transferRichtung === "alle" || e.richtung === this._transferRichtung));
+    const karte = (e) => {
+      const sicher = fixe.includes(e.status);
+      const zu = e.richtung === "zugang";
+      const daten = [["Alter", e.alter], ["Herkunft", e.nation], ["Position", e.position], [zu ? "Kommt von" : "Geht zu", e.verein], ["Ablöse", e.abloese], ["Vertrag bis", e.vertrag_bis], ["Wann", e.zeitpunkt]].filter(([, w]) => w !== null && w !== undefined && w !== "");
+      return `<div class="transfer ${sicher ? "sicher" : "geruecht"}"><div class="tr-kopf"><ha-icon icon="${zu ? "mdi:arrow-down-bold-circle" : "mdi:arrow-up-bold-circle"}" class="${zu ? "gruen" : "rot"}"></ha-icon><b>${esc(e.name)}</b><span class="chip ${sicher ? "gut" : "warnung"}">${esc(TRANSFER_STATUS[e.status] || e.status)}</span>${!sicher && e.wahrscheinlichkeit ? `<span class="chip">Wahrscheinlichkeit: ${esc(e.wahrscheinlichkeit)}</span>` : ""}</div>
+        <div class="tr-daten">${daten.map(([k, w]) => `<span><small>${k}</small>${esc(w)}</span>`).join("")}</div>
+        ${e.text ? `<div class="text">${esc(e.text)}</div>` : ""}
+        <div class="stand">${esc([e.quelle, e.datum ? `${e.datum.slice(8, 10)}.${e.datum.slice(5, 7)}.${e.datum.slice(0, 4)}` : ""].filter(Boolean).join(" · "))}${linkOk(e.link) ? ` · <a href="${esc(e.link)}" target="_blank" rel="noopener">Quelle ↗</a>` : ""}</div>
+        ${PebsWeitergeben.knoepfe(this, { id: `bvb-transfer-${norm(e.name).replace(/[^a-z0-9]+/g, "-")}`, titel: `Transfer: ${e.name} (${TRANSFER_STATUS[e.status] || e.status})`, text: PebsWeitergeben.text(daten.map(([k, w]) => `${k}: ${w}`).join(", "), e.text, e.quelle ? `Quelle: ${e.quelle}` : ""), quelle: HERKUNFT }, { kompakt: true })}</div>`;
+    };
+    const zugaenge = liste.filter((e) => e.richtung === "zugang"), abgaenge = liste.filter((e) => e.richtung === "abgang");
+    const block = (titel, icon, l) => (l.length ? `<h4><ha-icon icon="${icon}"></ha-icon>${titel} (${l.length})</h4><div class="liste">${l.map(karte).join("")}</div>` : "");
+    return [["wahl", chips], ["liste", (block("Zugänge", "mdi:arrow-down-bold-circle-outline", zugaenge) + block("Abgänge", "mdi:arrow-up-bold-circle-outline", abgaenge)) || this._leer("mdi:filter-off-outline", "Nichts für diese Auswahl.")], ["stand", this._stand(t.stand, "Claude-Recherche")], ["erkl", this._erklTransfers()]];
+  }
+
+  _erklTransfers() {
+    return this._erkl("So funktionieren die Transfers", `<p><b>Sicher</b> sind offiziell verkündete Wechsel, Leihen und Vertragsverlängerungen. <b>Gerüchte</b> stammen aus seriösen Medien (kicker, Sky Sport, Bild, Ruhr Nachrichten …) mit der dort genannten Ablöse und einer Einschätzung der Wahrscheinlichkeit. Die Claude-Aufgabe aktualisiert die Liste täglich; Erledigtes und Dementiertes fällt heraus.</p>`);
+  }
+
+  // ------------------------------------------------------------ News
+
+  _tabNews() {
+    const werkzeug = `<div class="werkzeug"><div class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input type="search" data-feld="news-suche" placeholder="News durchsuchen" value="${esc(this._newsSuche)}"></div>
+      <div class="pchips">${[["alle", "Alle"], ["bvb", "BVB offiziell"], ["kicker", "kicker"], ["medien", "Medien"]].map(([id, t]) => `<button type="button" class="pchip${this._newsFilter === id ? " an" : ""}" data-aktion="news-filter" data-wert="${id}">${t}</button>`).join("")}</div></div>`;
+    const hl = this._d.news_highlights || [];
+    const highlights = hl.length ? `<h4><ha-icon icon="mdi:star-outline"></ha-icon>Das Wichtigste</h4><div class="liste">${hl.map((n) => `<div class="news wichtig"><a href="${esc(linkOk(n.link) ? n.link : "#")}" target="_blank" rel="noopener"><b>${esc(n.titel)}</b></a>${n.text ? `<div class="text">${esc(n.text)}</div>` : ""}<small>${esc(n.quelle || "")}${n.datum ? ` · ${esc(this._uhr.vor(n.datum))}` : ""}</small></div>`).join("")}</div>` : "";
+    return [["wichtig", highlights], ["werkzeug", werkzeug], ["liste", this._newsListe()], ["erkl", this._erklNews()]];
+  }
+
+  _newsListe() {
+    const q = norm(this._newsSuche.trim());
+    const alle = (this._d.news || []).filter((n) => (this._newsFilter === "alle" || (this._newsFilter === "bvb" ? n.offiziell : n.feed === this._newsFilter)) && (!q || norm(`${n.titel} ${n.quelle} ${n.text}`).includes(q)));
+    if (!alle.length) return this._leer("mdi:newspaper-remove", "Keine News für diese Auswahl.");
+    const liste = alle.slice(0, this._newsAnzahl).map((n) => `<div class="news${n.offiziell ? " offiziell" : ""}">${n.offiziell ? '<span class="chip gut">BVB</span> ' : ""}<a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.titel)}</a><br><small>${esc(n.quelle || "")}${n.datum ? ` · ${esc(this._uhr.vor(n.datum))}` : ""}</small></div>`).join("");
+    const mehr = alle.length > this._newsAnzahl ? `<button type="button" class="knopf flach klein" data-aktion="news-mehr">${alle.length - this._newsAnzahl} weitere zeigen</button>` : "";
+    return `<div class="news-liste">${liste}</div>${mehr}${this._stand(this._d.status?.news?.ok, "Google News, kicker")}`;
+  }
+
+  _erklNews() {
+    return this._erkl("So funktionieren die News", `<p>Alle 30 Minuten holt die Integration die neuesten Meldungen: was der <b>BVB selbst</b> auf bvb.de veröffentlicht (grün markiert), den Team-Feed von <b>kicker</b> und alles, was <b>Medien</b> zum BVB berichten (Google News). Doppelte Meldungen erscheinen nur einmal. Oben stehen die wichtigsten Nachrichten der letzten zwei Tage, kurz zusammengefasst von der Claude-Aufgabe. Ein Tipp auf die Überschrift öffnet den Artikel.</p>`);
+  }
+
+  // ------------------------------------------------------------ Einstellungen
+
+  _tabEinstellungen() {
+    const d = this._d;
+    const e = d.einstellungen || {};
+    const namen = e.abo_namen || {};
+    if (!this._abos) this._abos = new Set(e.abos || []);
+    const abos = `<h4><ha-icon icon="mdi:television-guide"></ha-icon>Womit kannst du Fußball schauen?</h4>
+      <div class="abos">${Object.entries(namen).map(([id, text]) => `<label class="schalter"><input type="checkbox" data-abo="${id}"${this._abos.has(id) ? " checked" : ""}><span>${esc(text)}</span></label>`).join("")}</div>
+      <div class="knoepfe"><button type="button" class="knopf" data-aktion="abos-speichern"><ha-icon icon="mdi:content-save-outline"></ha-icon><span>Speichern</span></button></div>
+      <div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>Danach richtet sich „Kann ich das Spiel sehen?“ und das ✓ bei den Sendern. Free-TV schließt kostenlose Streams wie Joyn und ran.de ein.</span></div>`;
+    const status = Object.entries(QUELLEN_NAMEN).map(([id, name]) => {
+      const s = (d.status || {})[id];
+      if (!s) return `<tr><td>${esc(name)}</td><td><small>noch nicht abgerufen</small></td></tr>`;
+      return `<tr><td>${esc(name)}</td><td>${s.fehler ? `<span class="rot">✗ ${esc(s.fehler)}</span><br><small>${esc(this._uhr.vor(s.fehler_zeit))}${s.ok ? ` · zuletzt ok ${esc(this._uhr.vor(s.ok))}` : ""}</small>` : `<span class="gruen">✓</span> <small>${esc(this._uhr.vor(s.ok))}${s.hinweis ? ` · ${esc(s.hinweis)}` : ""}</small>`}</td></tr>`;
+    }).join("");
+    const r = d.recherche || {};
+    const laeufe = (r.laeufe || []).map((l) => `<tr><td><small>${esc(this._uhr.kurz(l.zeit))} ${esc(this._uhr.uhrzeit(l.zeit))}</small></td><td>${esc(l.aufgabe || "–")}</td><td><small>${esc((l.teile || []).join(", ") || l.text || "")}${(l.fehler || []).length || l.lauf_fehler ? `<br><span class="rot">${esc([...(l.fehler || []), l.lauf_fehler].filter(Boolean).join(" · "))}</span>` : ""}</small></td></tr>`).join("");
+    const offen = (r.offen || []).map((a) => `<li>${esc(a.grund)}</li>`).join("");
+    const claude = `<h4><ha-icon icon="mdi:robot-outline"></ha-icon>Claude-Aufgabe (Recherche)</h4>
+      <div class="hinweis-box"><ha-icon icon="mdi:calendar-sync"></ha-icon><div>${e.claude_plan ? `Läuft ${esc(e.claude_plan)}.` : "Zeitplan unbekannt."} Letzte tägliche Recherche: <b>${r.letzter_tageslauf ? esc(this._uhr.vor(r.letzter_tageslauf)) : "noch nie"}</b>.${offen ? `<br>Beim nächsten Lauf offen:<ul>${offen}</ul>` : "<br>Gerade ist nichts offen – Läufe ohne Aufgabe enden sofort."}</div></div>
+      ${laeufe ? `<div class="tabelle-rahmen"><table class="tab"><thead><tr><th>Wann</th><th>Aufgabe</th><th>Gespeichert</th></tr></thead><tbody>${laeufe}</tbody></table></div>` : ""}
+      <details class="erkl"><summary><ha-icon icon="mdi:text-box-outline"></ha-icon><span>Kurzer Text für die geplante Claude-Aufgabe</span></summary><div class="erkl-text"><p>Diesen Text braucht die Aufgabe nur einmal – die ausführliche Arbeitsanweisung kommt mit jedem Update der Integration (Dienst pebs_bvb.anweisung).</p><pre class="vorlage">${esc(r.aufgabe_text || "")}</pre><button type="button" class="knopf flach klein" data-aktion="kopieren-aufgabe"><ha-icon icon="mdi:content-copy"></ha-icon><span>Kopieren</span></button></div></details>`;
+    const kanaele = (d.youtube_kanaele || []).length ? `<h4><ha-icon icon="mdi:youtube"></ha-icon>Offizielle Video-Kanäle</h4><div class="chips">${d.youtube_kanaele.map((k) => `<a class="chip" href="https://www.youtube.com/channel/${esc(k.id)}" target="_blank" rel="noopener">${esc(k.name)}</a>`).join("")}</div>` : "";
+    return [["abos", abos], ["status", `<h4><ha-icon icon="mdi:database-sync-outline"></ha-icon>Datenquellen</h4><div class="tabelle-rahmen"><table class="tab"><tbody>${status}</tbody></table></div>`], ["claude", claude], ["kanaele", kanaele], ["version", `<div class="stand">peBs BVB-Infos ${VERSION}</div>`], ["erkl", this._erklEinstellungen()]];
+  }
+
+  _erklEinstellungen() {
+    return this._erkl("Woher kommen die Daten?", `<ul>
+      <li><b>OpenLigaDB</b> (kostenlos, ohne Anmeldung): Bundesliga-Spielplan, Ergebnisse, Tabelle, Torschützen, direkter Vergleich in der Liga.</li>
+      <li><b>ESPN</b>: Live-Stand, Ereignisse, Statistik und Aufstellung während und nach dem Spiel – in allen Wettbewerben.</li>
+      <li><b>Google News und kicker</b>: News, alle 30 Minuten.</li>
+      <li><b>YouTube</b> (nur offizielle Kanäle von Sendern und Vereinen): Video-Zusammenfassungen nach dem Spiel.</li>
+      <li><b>Claude-Aufgabe</b>: recherchiert dreimal täglich, was es nirgends als Schnittstelle gibt – Sender und Sendebeginn, Champions League, DFB-Pokal, Kader mit Gesundheitszustand, Transfers, Noten, bester Spieler, Trikot. Läufe ohne offene Aufgabe enden sofort.</li></ul>
+      <p>„Aktualisieren“ oben ruft OpenLigaDB, ESPN, News und Videos sofort ab; die Recherche läuft nach Zeitplan.</p>`);
+  }
+
+  // ------------------------------------------------------------ Bedienung
+
+  _aufKlick(e) {
+    const el = e.composedPath().find((x) => x instanceof HTMLElement && x.dataset && x.dataset.aktion);
+    if (!el || !this.shadowRoot.contains(el)) return;
+    const a = el.dataset.aktion;
+    if (a === "tab") { this._tab = el.dataset.tab; this._render(); return; }
+    if (a === "aktualisieren") {
+      PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
+        await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "aktualisieren", service_data: { teil: "alles" }, return_response: true });
+        await this._laden();
+        const fehler = Object.values(this._d?.status || {}).filter((s) => s.fehler && s.fehler_zeit && Date.now() - new Date(s.fehler_zeit) < 60000).map((s) => s.fehler);
+        return fehler.length ? fehler.join("; ") : true;
+      });
+      return;
+    }
+    if (a === "spiel-auf") { const k = el.dataset.key; if (this._auf.has(k)) this._auf.delete(k); else this._auf.add(k); this._render(); return; }
+    if (a === "tabelle") { this._tabelle = el.dataset.wert; this._render(); return; }
+    if (a === "torjaeger") { this._torjaeger = el.dataset.wert; this._render(); return; }
+    if (a === "kader-filter") { this._kaderFilter = el.dataset.wert; this._render(); return; }
+    if (a === "transfer-status") { this._transferStatus = el.dataset.wert; this._render(); return; }
+    if (a === "transfer-richtung") { this._transferRichtung = el.dataset.wert; this._render(); return; }
+    if (a === "news-filter") { this._newsFilter = el.dataset.wert; this._newsAnzahl = 30; this._render(); return; }
+    if (a === "news-mehr") { this._newsAnzahl += 30; this._render(); return; }
+    if (a === "abos-speichern") {
+      this._sp.speichern(el, async () => {
+        await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "einstellungen", service_data: { abos: [...this._abos] }, return_response: true });
+        await this._laden();
+        return true;
+      });
+      return;
+    }
+    if (a === "kopieren-aufgabe") {
+      PebsWeitergeben.kopieren(this._d?.recherche?.aufgabe_text || "").then((ok) => PebsWeitergeben.meldung(this, el, ok ? "Kopiert" : "Kopieren ging nicht", ok));
+    }
+  }
+
+  _aufEingabe(e) {
+    const el = e.target;
+    if (!(el instanceof HTMLElement)) return;
+    if (el.dataset.abo !== undefined && e.type === "change") {
+      if (!this._abos) this._abos = new Set(this._d?.einstellungen?.abos || []);
+      if (el.checked) this._abos.add(el.dataset.abo); else this._abos.delete(el.dataset.abo);
+      return;
+    }
+    const feld = el.dataset.feld;
+    if (feld === "kader-suche") { this._kaderSuche = el.value; this._teilNeu("liste", this._kaderListe()); }
+    if (feld === "news-suche") { this._newsSuche = el.value; this._newsAnzahl = 30; this._teilNeu("liste", this._newsListe()); }
+    if (feld === "kader-sort" && e.type === "change") { this._kaderSort = el.value; this._teilNeu("liste", this._kaderListe()); }
+  }
+
+  _teilNeu(id, html) {
+    const el = this.shadowRoot.querySelector(`#inhalt [data-teil="${id}"]`);
+    if (el && this._teile[`t:${id}`] !== html) { el.innerHTML = html; this._teile[`t:${id}`] = html; }
+  }
+
+  // ------------------------------------------------------------ Aussehen
+
+  _css() {
+    const dunkel = this._dunkel;
+    return `
+      :host { display: block; --ink: var(--primary-text-color, ${dunkel ? "#efefef" : "#191919"}); --ink2: var(--secondary-text-color, ${dunkel ? "#9c9c9c" : "#666666"});
+        --rand: ${dunkel ? "rgba(255,255,255,.12)" : "rgba(11,11,11,.10)"}; --akzent: var(--primary-color, #257de0); --wash: ${dunkel ? "rgba(255,255,255,.05)" : "rgba(11,11,11,.03)"};
+        --rot: ${dunkel ? "#eb6263" : "#c62828"}; --orange: ${dunkel ? "#f2a66f" : "#b35400"}; --gruen: ${dunkel ? "#53c556" : "#1b7f1f"}; --gelb: ${dunkel ? "#e8c34a" : "#8a6d00"};
+        --bvb: #fde100; --bvb-schwarz: #0d0d0d; }
+      ha-card { padding: 12px 16px 10px; color: var(--ink); max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
+      .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+      .kopf-links { min-width: 0; }
+      .titel { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; } .titel ha-icon { color: var(--akzent); }
+      .unter { color: var(--ink2); font-size: 12px; margin: 2px 0 4px; }
+      .rot { color: var(--rot); } .gruen { color: var(--gruen); } .orange { color: var(--orange); }
+      .knoepfe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+      .knopf { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--akzent); background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 18px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; text-decoration: none; }
+      .knopf.flach { background: transparent; color: var(--akzent); border-color: var(--rand); }
+      .knopf.klein { font-size: 12px; padding: 4px 10px; } .knopf ha-icon { --mdc-icon-size: 18px; } .knopf.klein ha-icon { --mdc-icon-size: 16px; }
+      a { color: var(--akzent); text-decoration: none; }
+      .trikot { flex: none; width: 104px; text-align: center; color: var(--ink); }
+      .trikot-bild { position: relative; width: 104px; height: 104px; border-radius: 12px; background: var(--wash); overflow: hidden; }
+      .trikot-bild img { width: 100%; height: 100%; object-fit: contain; display: block; }
+      .trikot-ersatz { display: none; --mdc-icon-size: 100px; color: var(--bvb); margin-top: 2px; filter: drop-shadow(0 0 1px rgba(0,0,0,.6)); }
+      .trikot-bild.ohne img { display: none; } .trikot-bild.ohne .trikot-ersatz { display: inline-block; }
+      .flock { position: absolute; left: 0; right: 0; top: 24%; display: flex; flex-direction: column; align-items: center; line-height: 1; color: var(--bvb-schwarz); pointer-events: none;
+        text-shadow: 0 0 2px var(--bvb), 0 0 4px var(--bvb); }
+      .flock-name { font-size: 10px; font-weight: 800; letter-spacing: .5px; max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .flock-nr { font-size: 34px; font-weight: 900; margin-top: 1px; }
+      .trikot-text { font-size: 11px; color: var(--ink2); margin-top: 3px; line-height: 1.25; } .trikot-text b { color: var(--ink); }
+      .live-banner { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: color-mix(in srgb, var(--rot) 14%, transparent); color: var(--ink); border-radius: 10px; padding: 7px 12px; margin: 6px 0; font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
+      .punkt { width: 10px; height: 10px; border-radius: 50%; background: var(--rot); flex: none; animation: bvb-puls 1.4s ease-in-out infinite; } .punkt.aus { animation: none; background: var(--ink2); }
+      @keyframes bvb-puls { 50% { opacity: .3; } }
+      @media (prefers-reduced-motion: reduce) { .punkt { animation: none; } }
+      .tabs { display: flex; gap: 4px; overflow-x: auto; padding: 2px 0 8px; border-bottom: 1px solid var(--rand); scrollbar-width: thin; }
+      .tab { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--ink2); padding: 6px 10px; border-radius: 16px; cursor: pointer; white-space: nowrap; font: inherit; font-size: 13px; }
+      .tab.an { background: color-mix(in srgb, var(--akzent) 14%, transparent); color: var(--akzent); font-weight: 600; } .tab ha-icon { --mdc-icon-size: 18px; }
+      .zahl { background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 10px; font-size: 11px; padding: 0 6px; font-weight: 600; } .zahl.warn { background: var(--orange); }
+      .inhalt { padding-top: 6px; }
+      h4 { font-size: 13px; margin: 16px 0 6px; display: flex; align-items: center; gap: 5px; } h4 ha-icon { --mdc-icon-size: 16px; color: var(--ink2); } h4 small { font-weight: 400; color: var(--ink2); }
+      .leer { padding: 24px 8px; text-align: center; color: var(--ink2); } .leer ha-icon { --mdc-icon-size: 36px; } .leer.klein { padding: 12px; font-size: 13px; } .leer.klein ha-icon { --mdc-icon-size: 26px; }
+      small { font-size: 12px; color: var(--ink2); }
+      .stand { font-size: 11px; color: var(--ink2); margin: 4px 0 2px; }
+      .text { font-size: 13px; line-height: 1.45; margin: 6px 0; }
+      .hinweis { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--ink2); background: var(--wash); border-radius: 8px; padding: 6px 10px; margin: 6px 0; } .hinweis ha-icon { --mdc-icon-size: 16px; flex: none; }
+      .hinweis-box { display: flex; gap: 10px; border: 1px solid var(--rand); border-left: 4px solid var(--ink2); border-radius: 10px; padding: 8px 10px; margin: 8px 0; font-size: 13px; }
+      .hinweis-box > ha-icon { flex: none; --mdc-icon-size: 22px; color: var(--ink2); } .hinweis-box ul { margin: 4px 0 0; padding-left: 18px; }
+      .hinweis-box.fehler { border-left-color: var(--rot); } .hinweis-box.fehler > ha-icon { color: var(--rot); }
+      .hinweis-box.gut { border-left-color: var(--gruen); } .hinweis-box.gut > ha-icon { color: var(--gruen); }
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+      .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; border-radius: 10px; padding: 1px 8px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; }
+      .chip.gut { color: var(--gruen); border-color: color-mix(in srgb, var(--gruen) 50%, transparent); } .chip.warnung { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); }
+      .klein-chip { font-size: 10px; padding: 0 6px; }
+      .status { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; border-radius: 10px; padding: 1px 8px 1px 5px; border: 1px solid var(--rand); white-space: nowrap; } .status ha-icon { --mdc-icon-size: 13px; }
+      .status.gut { color: var(--gruen); } .status.warnung { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); } .status.fehler { color: var(--rot); border-color: var(--rot); } .status.info { color: var(--akzent); }
+      .pchips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; align-items: center; }
+      .pchip { border: 1px solid var(--rand); background: transparent; color: var(--ink); border-radius: 16px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+      .pchip.an { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 12%, transparent); font-weight: 600; }
+      .trenner { width: 1px; height: 18px; background: var(--rand); margin: 0 2px; }
+      .werkzeug { margin: 4px 0; }
+      .suchzeile { display: flex; align-items: center; gap: 6px; border: 1px solid var(--rand); border-radius: 20px; padding: 2px 10px; margin: 4px 0; }
+      .suchzeile ha-icon { --mdc-icon-size: 18px; color: var(--ink2); } .suchzeile input { border: 0; flex: 1; background: transparent; padding: 7px 2px; outline: none; color: var(--ink); font: inherit; font-size: 13px; min-width: 0; }
+      .auswahl { border: 1px solid var(--rand); border-radius: 16px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; padding: 4px 8px; }
+      .auswahl option { color: #000; }
+      .schalter { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0; cursor: pointer; }
+      .abos { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 12px; }
+      .liste { display: flex; flex-direction: column; gap: 8px; }
+      .karte-spiel { border: 1px solid var(--rand); border-radius: 14px; padding: 10px 12px; background: var(--wash); }
+      .wettbewerb { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink2); } .wettbewerb ha-icon { --mdc-icon-size: 15px; }
+      .paarung { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin: 10px 0; font-size: 15px; font-weight: 600; }
+      .paarung .team { display: flex; align-items: center; gap: 6px; } .paarung .team:first-child { justify-content: flex-end; text-align: right; }
+      .paarung.gross { font-size: 18px; } .paarung .team.bvb { color: var(--ink); }
+      .logo { width: 22px; height: 22px; object-fit: contain; vertical-align: middle; } .paarung .logo { width: 28px; height: 28px; }
+      .gegen { color: var(--ink2); font-size: 22px; }
+      .stand-gross { font-size: 26px; font-weight: 800; padding: 2px 10px; border-radius: 10px; background: color-mix(in srgb, var(--bvb) 35%, transparent); color: var(--ink); }
+      .stand-gross.laeuft { background: color-mix(in srgb, var(--rot) 20%, transparent); }
+      .wann, .ort { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; margin: 4px 0; } .wann ha-icon, .ort ha-icon { --mdc-icon-size: 17px; color: var(--ink2); flex: none; }
+      .halbzeit { text-align: center; font-size: 12px; color: var(--ink2); margin-top: -6px; }
+      .sehbar { display: flex; gap: 12px; align-items: flex-start; border-radius: 14px; padding: 12px; margin: 10px 0; font-size: 13px; border: 1px solid var(--rand); }
+      .sehbar > ha-icon { --mdc-icon-size: 38px; flex: none; }
+      .sehbar.gut { background: color-mix(in srgb, var(--gruen) 12%, transparent); } .sehbar.gut > ha-icon { color: var(--gruen); }
+      .sehbar.fehler { background: color-mix(in srgb, var(--rot) 10%, transparent); } .sehbar.fehler > ha-icon { color: var(--rot); }
+      .sehbar.warnung { background: color-mix(in srgb, var(--orange) 12%, transparent); } .sehbar.warnung > ha-icon { color: var(--orange); }
+      .sehbar.info > ha-icon { color: var(--akzent); }
+      .sb-titel { font-size: 15px; margin-bottom: 3px; } .sb-beginn { display: flex; align-items: center; gap: 5px; margin-top: 6px; } .sb-beginn ha-icon { --mdc-icon-size: 16px; }
+      .sb-alt { margin-top: 6px; color: var(--ink2); font-size: 12px; }
+      .sb-icon { --mdc-icon-size: 22px; } .sb-icon.gut { color: var(--gruen); } .sb-icon.fehler { color: var(--rot); } .sb-icon.warnung { color: var(--orange); } .sb-icon.info { color: var(--ink2); }
+      .tv-liste { display: flex; flex-direction: column; gap: 4px; }
+      .tv { display: flex; align-items: center; gap: 10px; border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; font-size: 13px; }
+      .tv > ha-icon { --mdc-icon-size: 22px; color: var(--ink2); flex: none; } .tv-text { flex: 1; min-width: 0; } .tv-zeit { text-align: right; font-size: 12px; white-space: nowrap; }
+      .tv.meins { border-color: color-mix(in srgb, var(--gruen) 60%, transparent); background: color-mix(in srgb, var(--gruen) 7%, transparent); } .tv.meins > ha-icon { color: var(--gruen); }
+      .tv.gratis { border-style: dashed; } .tv .haken { color: var(--gruen); --mdc-icon-size: 20px; }
+      .bilanz { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; text-align: center; } .bilanz b { display: block; font-size: 18px; } .bilanz small { font-size: 11px; }
+      .bilanz-balken { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 6px 0 2px; background: var(--wash); }
+      .b-s { background: var(--gruen); } .b-u { background: var(--ink2); opacity: .5; } .b-n { background: var(--rot); }
+      .tabelle-rahmen { overflow-x: auto; margin: 4px 0; }
+      table.tab { width: 100%; border-collapse: collapse; font-size: 13px; }
+      table.tab th { text-align: left; font-size: 11px; color: var(--ink2); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--rand); white-space: nowrap; }
+      table.tab td { padding: 5px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; }
+      table.tab td.nr { color: var(--ink2); width: 28px; white-space: nowrap; } table.tab td.wert { text-align: right; white-space: nowrap; } table.tab th:nth-child(n+3) { text-align: right; }
+      table.tab tr.gruppe td { background: var(--wash); font-weight: 600; font-size: 12px; color: var(--ink2); }
+      table.tab tr.bvb-zeile td { background: color-mix(in srgb, var(--bvb) 22%, transparent); font-weight: 600; }
+      table.tab tr.ausfall td:first-child { box-shadow: inset 3px 0 0 var(--orange); }
+      table.liga td .logo { margin-right: 6px; width: 18px; height: 18px; }
+      table.liga tr.zone-cl td.nr { box-shadow: inset 3px 0 0 #1e88e5; } table.liga tr.zone-el td.nr { box-shadow: inset 3px 0 0 #fb8c00; }
+      table.liga tr.zone-conf td.nr { box-shadow: inset 3px 0 0 #43a047; } table.liga tr.zone-rel td.nr { box-shadow: inset 3px 0 0 #fdd835; } table.liga tr.zone-ab td.nr { box-shadow: inset 3px 0 0 #e53935; }
+      .legende { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--ink2); margin: 4px 0; } .legende span { border-left: 3px solid; padding-left: 5px; }
+      .legende .zone-cl { border-color: #1e88e5; } .legende .zone-el { border-color: #fb8c00; } .legende .zone-conf { border-color: #43a047; } .legende .zone-rel { border-color: #fdd835; } .legende .zone-ab { border-color: #e53935; }
+      @media (max-width: 520px) { table.tab .schmal { display: none; } .bilanz b { font-size: 15px; } .paarung.gross { font-size: 15px; } .stand-gross { font-size: 22px; } .trikot { width: 84px; } .trikot-bild { width: 84px; height: 84px; } .trikot-ersatz { --mdc-icon-size: 80px; } .flock-nr { font-size: 26px; } }
+      .vergleich-tab tr.erg-S td.erg { color: var(--gruen); } .vergleich-tab tr.erg-N td.erg { color: var(--rot); }
+      .erg-chip { font-weight: 700; padding: 2px 8px; border-radius: 8px; background: var(--wash); } .erg-chip.erg-S { color: var(--gruen); } .erg-chip.erg-N { color: var(--rot); }
+      .spielplan { display: flex; flex-direction: column; gap: 4px; }
+      .sp { border: 1px solid var(--rand); border-radius: 10px; overflow: hidden; } .sp.auf { border-color: var(--akzent); }
+      .sp-zeile { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; color: var(--ink); font: inherit; padding: 6px 10px; cursor: pointer; text-align: left; }
+      .sp-datum { width: 62px; flex: none; display: flex; flex-direction: column; font-size: 12px; } .sp-text { flex: 1; min-width: 0; font-size: 13px; } .sp-rechts { flex: none; }
+      .sp-details { padding: 0 10px 8px; }
+      .live-block { border: 1px solid color-mix(in srgb, var(--rot) 40%, transparent); border-radius: 14px; padding: 10px 12px; margin: 10px 0; }
+      .live-kopf { display: flex; align-items: center; gap: 8px; font-size: 14px; } .live-stand { margin-left: auto; font-weight: 700; font-size: 16px; }
+      .ereignisse { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; }
+      .ereignis, .tor { display: flex; align-items: center; gap: 6px; font-size: 13px; } .ereignis ha-icon, .tor ha-icon { --mdc-icon-size: 16px; }
+      .ereignis .min, .tor .min { width: 40px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+      .ereignis.fremd, .tor.fremd { color: var(--ink2); } .art-gelb ha-icon { color: #f9a825; } .art-rot ha-icon { color: var(--rot); } .art-tor.bvb ha-icon, .tor.bvb ha-icon { color: var(--gruen); }
+      .tore { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+      .statistik { margin: 8px 0; } .st-teams { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink2); font-weight: 600; }
+      .st-zeile { margin: 5px 0; } .st-werte { display: flex; justify-content: space-between; font-size: 12px; } .st-werte span { color: var(--ink2); }
+      .st-balken { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--ink2) 30%, transparent); overflow: hidden; } .st-balken span { display: block; height: 100%; background: var(--bvb); }
+      .aufstellung { margin: 6px 0; } .aufstellung .chips { margin: 3px 0 6px; }
+      .spieler-chip { font-size: 12px; border: 1px solid var(--rand); border-radius: 10px; padding: 1px 7px; }
+      .karte { display: inline-block; width: 8px; height: 11px; border-radius: 1px; vertical-align: -1px; } .karte.gelb { background: #f9a825; } .karte.rot { background: var(--rot); }
+      .note { display: inline-block; min-width: 30px; text-align: center; border-radius: 6px; padding: 1px 4px; font-weight: 700; }
+      .note.gut { background: color-mix(in srgb, var(--gruen) 20%, transparent); } .note.mittel { background: color-mix(in srgb, var(--gelb) 18%, transparent); } .note.schlecht { background: color-mix(in srgb, var(--rot) 16%, transparent); }
+      .video { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; }
+      .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+      .video-titel { font-size: 13px; margin: 6px 0; } .video-link { display: flex; align-items: center; gap: 8px; border: 1px solid var(--rand); border-radius: 12px; padding: 12px; } .video-link ha-icon { --mdc-icon-size: 32px; }
+      .kader-kopf { display: flex; justify-content: space-between; font-size: 13px; margin: 6px 0; }
+      .transfer { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; } .transfer.sicher { border-left: 4px solid var(--gruen); } .transfer.geruecht { border-left: 4px solid var(--orange); }
+      .tr-kopf { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; } .tr-kopf ha-icon { --mdc-icon-size: 20px; }
+      .tr-daten { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 2px; font-size: 13px; } .tr-daten span { display: flex; flex-direction: column; } .tr-daten small { font-size: 10px; }
+      .news { font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--rand); } .news a { color: var(--ink); font-weight: 500; } .news.offiziell a { color: var(--ink); }
+      .news.wichtig { border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; }
+      .news-liste { display: flex; flex-direction: column; }
+      details.erkl { margin: 14px 0 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
+      details.erkl summary { cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); list-style: none; } details.erkl summary::-webkit-details-marker { display: none; }
+      details.erkl summary ha-icon { --mdc-icon-size: 16px; } details.erkl[open] summary { color: var(--ink); }
+      .erkl-text { font-size: 12.5px; line-height: 1.5; color: var(--ink); } .erkl-text p { margin: 6px 0; } .erkl-text ul { padding-left: 18px; margin: 6px 0; }
+      .erkl-text .sb-icon { --mdc-icon-size: 16px; vertical-align: -3px; }
+      pre.vorlage { white-space: pre-wrap; font-size: 11.5px; background: var(--wash); border-radius: 8px; padding: 8px; max-height: 260px; overflow: auto; }
+    `;
+  }
+}
+
+if (!customElements.get("pebs-bvb-karte")) {
+  customElements.define("pebs-bvb-karte", PebsBvbKarte);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "pebs-bvb-karte", name: "peBs BVB-Infos", description: "Nächstes BVB-Spiel mit „Kann ich es sehen?“, Live, Noten, Video, Spielplan, Tabellen, Torjäger, Kader, Transfers und News", preview: false });
+  console.info(`%c peBs BVB-Infos ${VERSION} `, "background:#fde100;color:#000;border-radius:3px");
+}

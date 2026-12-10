@@ -1,0 +1,20 @@
+{
+  "domain": "pebs_bvb",
+  "name": "peBs BVB-Infos",
+  "codeowners": [
+    "@bryce2071"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/bryce2071/peBs-bvb-infos-ha",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/bryce2071/peBs-bvb-infos-ha/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

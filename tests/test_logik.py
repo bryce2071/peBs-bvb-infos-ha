@@ -1,0 +1,274 @@
+"""Reine Logik: Namen, OpenLigaDB, ESPN, Zusammenführen, „Kann ich es sehen?“, Recherche prüfen, News, Videos."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+
+from conftest import BVB, FCA, GOOGLE_RSS, KICKER_RSS, YOUTUBE_ATOM, espn_spiel, espn_tag, ol_spiel, saison, tabelle, tor
+
+from custom_components.pebs_bvb import logik, tv
+
+JETZT = datetime(2026, 12, 10, 18, 30, tzinfo=UTC)
+
+
+def test_namen():
+    assert logik.ist_bvb("Borussia Dortmund") and logik.ist_bvb("BVB") and logik.ist_bvb("Dortmund")
+    assert not logik.ist_bvb("Borussia Mönchengladbach")
+    assert logik.gleiches_team("Borussia M'gladbach", "Borussia Mönchengladbach")
+    assert logik.gleiches_team("Inter Mailand", "Internazionale")
+    assert not logik.gleiches_team("Inter Mailand", "AC Mailand")
+    assert logik.gleiches_team("AC Milan", "AC Mailand")
+    assert not logik.gleiches_team("Real Madrid", "Atlético Madrid")
+    assert not logik.gleiches_team("Manchester City", "Manchester United")
+    assert logik.gleiches_team("RasenBallsport Leipzig", "RB Leipzig")
+    assert logik.gleiches_team("1. FSV Mainz 05", "Mainz 05")
+    assert logik.gleiches_team("FC Bayern", "FC Bayern München")
+    assert logik.gleiches_team("Werder", "SV Werder Bremen")
+    assert logik.gleiches_team("AEK Athen", "AEK Athens")
+    assert logik.gleiches_team("HSV", "Hamburger SV")
+    assert not logik.gleiches_team("Bayer 04 Leverkusen", "FC Bayern München")
+    assert logik.haupt("FC Augsburg") == "augsburg"
+    assert logik.haupt("Internazionale") == logik.haupt("Inter Mailand") == "inter"
+    assert logik.spiel_key("2026-12-12T14:30:00Z", "FC Augsburg") == "2026-12-12|augsburg"
+
+
+def test_zeit():
+    assert logik.iso(logik.zeit("2026-12-12T15:30:00+01:00")) == "2026-12-12T14:30:00+00:00"
+    assert logik.iso(logik.zeit("2026-12-12T15:30:00")) == "2026-12-12T14:30:00+00:00"  # ohne Zone = deutsch
+    assert logik.iso(logik.zeit("2026-12-12T14:30:00Z")) == "2026-12-12T14:30:00+00:00"
+    assert logik.zeit("quatsch") is None
+    assert logik.zahl("1.234") == 1234 and logik.zahl("12") == 12 and logik.zahl(True) is None
+    assert logik.kommazahl("2,5") == 2.5
+
+
+def test_openliga_spiele():
+    spiele = logik.ol_spiele(saison(), 7)
+    assert [s["gegner"] for s in spiele] == ["FC Schalke 04", "FC Augsburg", "RB Leipzig", "1. FSV Mainz 05"]
+    schalke = spiele[0]
+    assert schalke["heimspiel"] is False and schalke["ergebnis"] == {"bvb": 1, "gegner": 0, "halbzeit": "0:1",
+                                                                       "status": "beendet"}
+    assert schalke["tore"][0]["team"] == "bvb" and schalke["tore"][0]["stand"] == "1:0"
+    augsburg = spiele[1]
+    assert augsburg["heimspiel"] and augsburg["stadion"] == "Signal Iduna Park" and augsburg["ergebnis"] is None
+    assert augsburg["spieltag"] == 13 and augsburg["anpfiff"] == "2026-12-12T14:30:00+00:00"
+
+
+def test_openliga_live_stand_aus_toren():
+    s = ol_spiel(9, "2026-12-12T14:30:00Z", BVB, FCA, 13, tore=[tor(1, 0, 1, 12, "Gast"), tor(2, 1, 1, 55, "Guirassy")])
+    erg = logik.ol_spiele([s], 7)[0]["ergebnis"]
+    assert erg == {"bvb": 1, "gegner": 1, "halbzeit": "", "status": "laeuft"}
+
+
+def test_tabelle_und_torschuetzen():
+    zeilen = logik.ol_tabelle(tabelle())
+    assert zeilen[1]["bvb"] and zeilen[1]["punkte"] == 27 and zeilen[1]["platz"] == 2
+    tj = logik.ol_torschuetzen(saison())
+    kane = next(t for t in tj if t["name"] == "Kane")
+    assert kane["tore"] == 2 and kane["elfmeter"] == 1 and kane["verein"] == "FC Bayern München"
+    assert not any(t["name"] == "Müller" for t in tj)  # Eigentor zählt nicht
+    guirassy = next(t for t in tj if t["name"] == "Guirassy")
+    assert guirassy["bvb"] and guirassy["platz"] == 2
+
+
+def test_vergleich_openliga():
+    roh = [ol_spiel(1, "2026-03-14T14:30:00Z", BVB, FCA, 26, fertig=True, tore=[tor(1, 1, 0, 13, "A"),
+                                                                              tor(2, 2, 0, 59, "B")]),
+           ol_spiel(2, "2025-03-08T14:30:00Z", BVB, FCA, 25, fertig=True, tore=[tor(3, 0, 1, 23, "C")]),
+           ol_spiel(3, "2024-10-26T13:30:00Z", FCA, BVB, 8, fertig=True, tore=[tor(4, 1, 0, 5, "D"),
+                                                                             tor(5, 1, 1, 50, "E"),
+                                                                             tor(6, 2, 1, 70, "F")])]
+    v = logik.ol_vergleich(roh, 7)
+    assert (v["spiele"], v["siege"], v["unentschieden"], v["niederlagen"]) == (3, 1, 0, 2)
+    assert (v["tore"], v["gegentore"]) == (3, 3)
+    assert v["letzte"][0]["datum"] == "2026-03-14" and v["letzte"][0]["ausgang"] == "S"
+    assert v["letzte"][2]["ergebnis"] == "2:1" and v["letzte"][2]["ausgang"] == "N"
+
+
+def test_espn():
+    assert logik.espn_event_finden(espn_tag(), "124")["id"] == "900001"
+    assert logik.espn_event_finden(espn_tag(), "124", "Werder Bremen") is None
+    live = logik.espn_live(espn_spiel(), "124")
+    assert live["zustand"] == "laeuft" and live["stand"] == {"bvb": 1, "gegner": 1}
+    assert [e["art"] for e in live["ereignisse"]] == ["tor", "gelb", "tor"]
+    assert live["ereignisse"][0]["team"] == "gegner" and live["ereignisse"][2]["elfmeter"]
+    ballbesitz = live["statistik"][0]
+    assert ballbesitz == {"name": "Ballbesitz", "einheit": "%", "bvb": "61.5", "gegner": "38.5"}
+    assert all(s["name"] != "irgendwas" for s in live["statistik"])
+    assert live["aufstellung"][0] == {"name": "Serhou Guirassy", "nr": 9, "position": "F", "startelf": True,
+                                      "eingewechselt": False, "ausgewechselt": False, "tore": 1, "vorlagen": 0,
+                                      "schuesse": 0, "gelb": 0, "rot": 0}
+    assert logik.espn_live(espn_spiel("post", "2", "1"), "124")["zustand"] == "beendet"
+    pause = espn_spiel()
+    pause["header"]["competitions"][0]["status"]["type"].update(name="STATUS_HALFTIME", description="Halftime")
+    assert logik.espn_live(pause, "124")["zustand"] == "pause"
+
+
+def test_spiele_vereinen_und_naechstes():
+    auto = logik.ol_spiele(saison(), 7)
+    recherche = [
+        {"wettbewerb": "Bundesliga", "anpfiff": "2026-12-12T15:30:00+01:00", "heim": "Borussia Dortmund",
+         "gast": "FC Augsburg", "gegner": "FC Augsburg", "tv": [{"sender": "Sky", "art": "sky", "live": True}],
+         "tv_quelle": "bvb.de", "stadion": "Signal Iduna Park"},
+        {"wettbewerb": "Champions League", "anpfiff": "2027-01-19T21:00:00+01:00", "heim": "Aston Villa",
+         "gast": "Borussia Dortmund", "gegner": "Aston Villa", "ort": "Birmingham", "land": "England"},
+    ]
+    spiele = logik.spiele_vereinen(auto, recherche)
+    assert len(spiele) == 5
+    augsburg = next(s for s in spiele if s["gegner"] == "FC Augsburg")
+    assert augsburg["tv"][0]["sender"] == "Sky" and augsburg["quelle"] == "openliga+recherche"
+    assert spiele[-1]["gegner"] == "Aston Villa" and spiele[-1]["key"] == "2027-01-19|aston"
+    naechstes, letztes = logik.naechstes_und_letztes(spiele, JETZT)
+    assert naechstes["gegner"] == "FC Augsburg" and letztes["gegner"] == "FC Schalke 04"
+    # Während des Spiels ist es noch das „nächste“
+    naechstes, _ = logik.naechstes_und_letztes(spiele, datetime(2026, 12, 12, 15, 0, tzinfo=UTC))
+    assert naechstes["gegner"] == "FC Augsburg"
+    assert logik.spiel_zustand(naechstes, datetime(2026, 12, 12, 15, 0, tzinfo=UTC)) == "laeuft"
+
+
+def test_sehbar():
+    spiel = {"tv": [{"sender": "Sky", "art": "sky"}, {"sender": "DAZN", "art": "dazn"},
+                    {"sender": "Sportschau", "art": "highlights", "live": False}]}
+    assert logik.sehbar(spiel, ["free_tv", "prime"])["wert"] == "nein"
+    assert logik.sehbar(spiel, ["sky"])["wert"] == "ja"
+    spiel = {"tv": [{"sender": "Sat.1", "art": "free", "beginn": "2027-01-08T18:50:00+00:00"},
+                    {"sender": "Sky", "art": "sky", "beginn": "2027-01-08T19:15:00+00:00"}]}
+    s = logik.sehbar(spiel, ["free_tv", "prime"])
+    assert s["wert"] == "ja" and s["ueber"] == ["Sat.1"]
+    assert logik.sendebeginn(spiel, ["free_tv"]) == "2027-01-08T18:50:00+00:00"
+    spiel = {"tv": [{"sender": "Prime Video oder DAZN", "art": "unklar", "moeglich": ["prime", "dazn"]}]}
+    assert logik.sehbar(spiel, ["free_tv", "prime"])["wert"] == "vielleicht"
+    assert logik.sehbar({"tv": []}, ["free_tv"])["wert"] == "unbekannt"
+    spiel = {"tv": [{"sender": "Sat.1", "art": "free", "sicher": False}]}
+    assert logik.sehbar(spiel, ["free_tv"])["wert"] == "vielleicht"
+
+
+def test_tv_schaetzung():
+    def tv_von(anpfiff, wb="Bundesliga", spieltag=None, runde=""):
+        return tv.schaetzen({"anpfiff": anpfiff, "wettbewerb": wb, "spieltag": spieltag, "runde": runde})
+
+    samstag = tv_von("2026-12-12T15:30:00+01:00")
+    assert [t["art"] for t in samstag if t["live"]] == ["sky", "dazn"]
+    sportschau = next(t for t in samstag if t["art"] == "highlights")
+    assert sportschau["beginn"] == "2026-12-12T17:30:00+00:00"  # 18:30 Uhr
+    assert next(t for t in samstag if t["art"] == "sky")["beginn"] == "2026-12-12T13:00:00+00:00"  # 14:00 Uhr
+    freitag = tv_von("2027-01-08T20:30:00+01:00", spieltag=15)
+    assert any(t["art"] == "free" and "Sat.1" in t["sender"] for t in freitag)
+    assert logik.sehbar({"tv": freitag}, ["free_tv"])["wert"] == "vielleicht"
+    oktober = tv_von("2026-10-09T20:30:00+02:00", spieltag=5)
+    assert not any(t["art"] == "free" for t in oktober)
+    dienstag = tv_von("2027-01-19T21:00:00+01:00", "Champions League")
+    assert dienstag[0]["art"] == "unklar" and dienstag[0]["moeglich"] == ["prime", "dazn"]
+    mittwoch = tv_von("2027-01-27T21:00:00+01:00", "Champions League")
+    assert mittwoch[0]["art"] == "dazn"
+    finale = tv_von("2027-05-29T21:00:00+02:00", "Champions League", runde="Finale")
+    assert finale[0]["sender"] == "ZDF" and finale[0]["art"] == "free"
+    assert tv.tv_fuer({"tv": [{"sender": "X", "art": "free"}]})[1] == "recherche"
+
+
+def test_recherche_pruefen():
+    daten = {
+        "spiele": [
+            {"wettbewerb": "UEFA Champions League", "runde": "Ligaphase, 7. Spieltag",
+             "anpfiff": "2027-01-19T21:00:00+01:00", "heim": "Aston Villa", "gast": "Borussia Dortmund",
+             "stadion": "Villa Park", "ort": "Birmingham", "land": "England",
+             "tv": [{"sender": "Prime Video", "art": "prime", "beginn": "2027-01-19T20:00:00+01:00"},
+                    {"sender": "Quatsch", "art": "gibtsnicht"}]},
+            {"anpfiff": "2027-01-20T21:00:00+01:00", "heim": "Real Madrid", "gast": "Inter"},
+        ],
+        "kader": {"spieler": [{"nr": "9", "name": "Serhou Guirassy", "position": "Sturm",
+                               "geburtsdatum": "12.03.1996", "spiele": 14, "tore": "6", "vorlagen": 2,
+                               "status": "fit"},
+                              {"nr": 23, "name": "Emre Can", "status": "kaputt"}]},
+        "transfers": {"liste": [{"name": "Neuer Spieler", "richtung": "zugang", "status": "geruecht",
+                                 "abloese": "ca. 20 Mio. €", "alter": 21},
+                                {"name": "Ohne Richtung"}]},
+        "spielbericht": {"spiel": {"anpfiff": "2026-12-09T21:00:00+01:00", "gegner": "Inter Mailand",
+                                   "wettbewerb": "Champions League"},
+                         "ergebnis": "2:1", "noten": [{"name": "Maximilian Beier", "nr": 14, "note": "2,0",
+                                                       "bewertung": 8.1}, {"name": "X", "note": 7}],
+                         "video": {"url": "http://unsicher.test/v"}},
+        "trikot": {"bild": "https://shop.test/trikot.jpg", "saison": "2026/27"},
+        "youtube_kanaele": [{"name": "DAZN", "id": "UC" + "a" * 22}, {"name": "kaputt", "id": "abc"}],
+        "unsinn": 1,
+    }
+    aus, fehler = logik.recherche_pruefen(daten, date(2026, 12, 10))
+    assert len(aus["spiele"]) == 1
+    villa = aus["spiele"][0]
+    assert villa["wettbewerb"] == "Champions League" and villa["gegner"] == "Aston Villa"
+    assert villa["tv"][0]["art"] == "prime" and villa["tv"][1]["art"] == "unklar"
+    g = aus["kader"]["spieler"][0]
+    assert g["nr"] == 9 and g["alter"] == 30 and g["tore"] == 6 and g["geburtsdatum"] == "1996-03-12"
+    assert aus["kader"]["spieler"][1]["status"] == "fraglich"
+    assert len(aus["transfers"]["liste"]) == 1
+    b = aus["spielbericht"]
+    assert b["key"] == "2026-12-09|inter" and b["noten"][0]["note"] == 2.0 and b["noten"][1]["note"] is None
+    assert b["video"] is None
+    assert aus["trikot"]["bild"].startswith("https://")
+    assert aus["youtube_kanaele"] == [{"name": "DAZN", "id": "UC" + "a" * 22}]
+    text = " | ".join(fehler)
+    for teil in ("kein BVB-Spiel", "gibtsnicht", "kaputt", "richtung", "außerhalb 1–6", "https://", "unsinn"):
+        assert teil in text, teil
+    assert logik.recherche_pruefen("kaputt", date(2026, 12, 10)) == ({}, ["daten muss ein Objekt sein"])
+
+
+def test_bester_spieler_und_listen():
+    bericht = {"noten": [{"name": "A", "nr": 1, "note": 2.5, "bewertung": 7.0},
+                         {"name": "B", "nr": 2, "note": 1.5, "bewertung": 6.9}]}
+    assert logik.bester_spieler(bericht)["name"] == "B"
+    assert logik.bester_spieler({"noten": [{"name": "C", "bewertung": 8.3}, {"name": "D", "bewertung": 7.1}]
+                                 })["grund"] == "Beste Bewertung (8,3)"
+    assert logik.bester_spieler({**bericht, "bester_spieler": {"name": "Z"}})["name"] == "Z"
+    kader = {"spieler": [{"name": "A", "tore": 5, "vorlagen": 1}, {"name": "B", "tore": 2, "vorlagen": 6},
+                         {"name": "C", "tore": 0, "vorlagen": 0}], "wettbewerb": "alle Wettbewerbe"}
+    listen = logik.bvb_listen(kader, [])
+    assert [p["name"] for p in listen["tore"]] == ["A", "B"]
+    assert [p["name"] for p in listen["scorer"]] == ["B", "A"] and listen["scorer"][0]["scorer"] == 8
+    ersatz = logik.bvb_listen(None, [{"name": "G", "tore": 3, "bvb": True}, {"name": "K", "tore": 9, "bvb": False}])
+    assert ersatz["quelle"] == "openliga" and [p["name"] for p in ersatz["tore"]] == ["G"]
+
+
+def test_news():
+    google = logik.rss_lesen(GOOGLE_RSS, {"id": "medien", "name": "Medien"})
+    assert google[0]["titel"] == "Kovač vor Augsburg: Personallage entspannt sich"
+    assert google[0]["quelle"] == "Ruhr Nachrichten" and google[0]["datum"] == "2026-12-10T15:00:00+00:00"
+    assert "<a" not in google[0]["text"]
+    kicker = logik.rss_lesen(KICKER_RSS, {"id": "kicker", "name": "kicker"})
+    assert kicker[0]["quelle"] == "kicker"
+    alle = logik.news_vereinen([google, kicker], 10)
+    assert len(alle) == 3  # „BVB gewinnt spät gegen Inter“ nur einmal
+    assert alle[0]["titel"].startswith("Kovač")
+    assert logik.rss_lesen("<kaputt", {"id": "x"}) == []
+
+
+def test_videos():
+    videos = logik.youtube_lesen(YOUTUBE_ATOM, "DAZN")
+    assert len(videos) == 3 and videos[1]["url"] == "https://www.youtube.com/watch?v=BBBBBBBBBBB"
+    spiel = {"anpfiff": "2026-12-12T14:30:00+00:00", "gegner": "FC Augsburg"}
+    assert logik.highlight_finden(videos, spiel)["id"] == "BBBBBBBBBBB"
+    assert logik.highlight_finden(videos, {**spiel, "gegner": "RB Leipzig"}) is None
+    assert logik.youtube_id("https://youtu.be/BBBBBBBBBBB") == "BBBBBBBBBBB"
+    assert logik.youtube_id("https://www.youtube.com/watch?v=BBBBBBBBBBB&t=3") == "BBBBBBBBBBB"
+
+
+def test_offene_aufgaben():
+    spiele = logik.spiele_vereinen(logik.ol_spiele(saison(), 7), [])
+    zustand = {"spiele": spiele, "berichte": {}, "letzter_tageslauf": None}
+    arten = [a["art"] for a in logik.offene_aufgaben(zustand, JETZT)]
+    assert arten == ["tag"]  # das Schalke-Spiel liegt schon mehr als 48 h zurück
+    # Schalke-Spiel liegt mehr als 48 h zurück → keine Nachbereitung mehr, Tageslauf erledigt
+    spaeter = datetime(2026, 12, 10, 20, 0, tzinfo=UTC)
+    zustand["letzter_tageslauf"] = (spaeter - timedelta(hours=2)).isoformat()
+    assert logik.offene_aufgaben(zustand, spaeter) == []
+    # 30 h vor dem Augsburg-Spiel ohne recherchierte Sender → „tv“
+    vorher = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
+    zustand["letzter_tageslauf"] = (vorher - timedelta(hours=1)).isoformat()
+    assert [a["art"] for a in logik.offene_aufgaben(zustand, vorher)] == ["tv"]
+    # Nach dem Spiel: Nachbereitung, bis alles da ist
+    nach = datetime(2026, 12, 12, 17, 30, tzinfo=UTC)
+    zustand["letzter_tageslauf"] = nach.isoformat()
+    nb = logik.offene_aufgaben(zustand, nach)
+    assert nb[0]["art"] == "nachbereitung" and nb[0]["key"] == "2026-12-12|augsburg"
+    zustand["berichte"] = {"2026-12-12|augsburg": {"noten": [1], "bester_spieler": {"name": "A"}, "bericht": "x"}}
+    assert [a["fehlt"] for a in logik.offene_aufgaben(zustand, nach)] == [["video"]]
+    zustand["video_gefunden"] = True
+    assert logik.offene_aufgaben(zustand, nach) == []

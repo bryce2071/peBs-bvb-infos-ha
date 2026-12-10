@@ -1,0 +1,51 @@
+anweisung:
+offene_recherche:
+  fields:
+    alles:
+      example: false
+      selector:
+        boolean:
+recherche_speichern:
+  fields:
+    daten:
+      selector:
+        object:
+    aufgabe:
+      example: "tag"
+      selector:
+        text:
+    lauf:
+      selector:
+        object:
+aktualisieren:
+  fields:
+    teil:
+      example: "alles"
+      selector:
+        select:
+          options:
+            - alles
+            - spielplan
+            - news
+            - vergleich
+            - live
+            - videos
+          translation_key: teil
+einstellungen:
+  fields:
+    abos:
+      selector:
+        select:
+          multiple: true
+          options:
+            - free_tv
+            - prime
+            - sky
+            - dazn
+            - magenta
+            - rtlplus
+          translation_key: abos
+    claude_plan:
+      example: "täglich 07:41, 19:41 und 23:41 Uhr"
+      selector:
+        text:
