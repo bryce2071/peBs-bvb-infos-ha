@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_bvb"
 NAME = "peBs BVB-Infos"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 SPEICHER_SCHLUESSEL = "pebs_bvb.daten"
 SPEICHER_VERSION = 1

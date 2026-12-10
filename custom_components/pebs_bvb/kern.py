@@ -343,6 +343,8 @@ class BvbKern:
             liste, herkunft = tv.tv_fuer(s)
             s["tv"], s["tv_herkunft"] = liste, herkunft
             s["zustand"] = logik.spiel_zustand(s, jetzt)
+            if not s.get("zeit_offen") and s.get("quelle") == "openliga" and logik.platzhalter_zeit(s, jetzt):
+                s["zeit_offen"] = True
             live = auto["live"].get(s["key"])
             if live and (live.get("stand") or {}).get("bvb") is not None:
                 lz = live.get("zustand")

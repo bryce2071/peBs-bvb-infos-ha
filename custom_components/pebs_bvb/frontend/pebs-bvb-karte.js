@@ -10,7 +10,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -2025,6 +2025,14 @@ class PebsBvbKarte extends HTMLElement {
       img.addEventListener("error", fehlt);
       if (img.complete && img.naturalWidth === 0 && img.getAttribute("src")) fehlt();
     });
+    // Vereinswappen, die nicht laden (fremde Server), ausblenden statt ein kaputtes Bild zu zeigen
+    this.shadowRoot.querySelectorAll("img.logo").forEach((img) => {
+      if (img._pebsWeg) return;
+      img._pebsWeg = true;
+      const weg = () => { img.style.display = "none"; };
+      img.addEventListener("error", weg);
+      if (img.complete && img.naturalWidth === 0 && img.getAttribute("src")) weg();
+    });
   }
 
   _fehlerHtml() {
@@ -2191,7 +2199,7 @@ class PebsBvbKarte extends HTMLElement {
     const letzte = (quelle.letzte || []).map((x) => `<tr class="erg-${x.ausgang || ""}"><td>${esc(x.datum ? `${x.datum.slice(8, 10)}.${x.datum.slice(5, 7)}.${x.datum.slice(0, 4)}` : "")}</td><td><small>${esc(x.wettbewerb || "")}</small></td><td>${esc(x.heim)} – ${esc(x.gast)}${x.torschuetzen ? `<br><small>${esc(x.torschuetzen)}</small>` : ""}</td><td class="erg"><b>${esc(x.ergebnis)}</b></td></tr>`).join("");
     return `<h4><ha-icon icon="mdi:sword-cross"></ha-icon>Direkter Vergleich mit ${esc(n.gegner)}${v && v.wettbewerbe ? ` <small>(${esc(v.wettbewerbe)})</small>` : ""}</h4>${kopf}
       ${v && v.text ? `<p class="text">${esc(v.text)}</p>` : ""}
-      ${letzte ? `<div class="tabelle-rahmen"><table class="tab vergleich-tab"><thead><tr><th>Datum</th><th>Wettbewerb</th><th>Spiel</th><th>Erg.</th></tr></thead><tbody>${letzte}</tbody></table></div>` : ""}
+      ${letzte ? `<div class="tabelle-rahmen"><table class="tbl vergleich-tab"><thead><tr><th>Datum</th><th>Wettbewerb</th><th>Spiel</th><th>Erg.</th></tr></thead><tbody>${letzte}</tbody></table></div>` : ""}
       ${this._stand(v ? v.stand : ol && ol.zeit, v ? v.quelle || "Claude-Recherche" : ol && ol.quelle)}`;
   }
 
@@ -2285,7 +2293,7 @@ class PebsBvbKarte extends HTMLElement {
     const notenKlasse = (n) => (n === null || n === undefined ? "" : n <= 2 ? "gut" : n <= 3.5 ? "mittel" : "schlecht");
     const bewKlasse = (n) => (n === null || n === undefined ? "" : n >= 7.5 ? "gut" : n >= 6.5 ? "mittel" : "schlecht");
     const zeilen = noten.map((n) => `<tr><td class="nr">${esc(zahl(n.nr)).replace("–", "")}</td><td>${esc(n.name)}${n.text ? `<br><small>${esc(n.text)}</small>` : ""}</td><td class="wert"><span class="note ${notenKlasse(n.note)}">${n.note !== null && n.note !== undefined ? komma(n.note) : "–"}</span></td><td class="wert"><span class="note ${bewKlasse(n.bewertung)}">${n.bewertung !== null && n.bewertung !== undefined ? komma(n.bewertung) : "–"}</span></td><td class="wert">${zahl(n.minuten)}</td><td class="wert">${n.tore || ""}</td><td class="wert">${n.vorlagen || ""}</td></tr>`).join("");
-    return `<h4><ha-icon icon="mdi:star-half-full"></ha-icon>Noten und Bewertungen</h4><div class="tabelle-rahmen"><table class="tab"><thead><tr><th>Nr</th><th>Spieler</th><th title="kicker-Note 1–6">Note</th><th title="Bewertung 0–10">Bew.</th><th>Min</th><th>T</th><th>V</th></tr></thead><tbody>${zeilen}</tbody></table></div>${this._stand(b.stand, b.noten_quelle)}`;
+    return `<h4><ha-icon icon="mdi:star-half-full"></ha-icon>Noten und Bewertungen</h4><div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Nr</th><th>Spieler</th><th title="kicker-Note 1–6">Note</th><th title="Bewertung 0–10">Bew.</th><th>Min</th><th>T</th><th>V</th></tr></thead><tbody>${zeilen}</tbody></table></div>${this._stand(b.stand, b.noten_quelle)}`;
   }
 
   _erklLetztes() {
@@ -2313,7 +2321,8 @@ class PebsBvbKarte extends HTMLElement {
       const erg = s.ergebnis && s.ergebnis.bvb !== null && s.ergebnis.bvb !== undefined ? s.ergebnis : null;
       const ausgang = erg ? (erg.bvb > erg.gegner ? "S" : erg.bvb < erg.gegner ? "N" : "U") : "";
       const rechts = erg ? `<span class="erg-chip erg-${ausgang}">${s.heimspiel ? erg.bvb : erg.gegner}:${s.heimspiel ? erg.gegner : erg.bvb}</span>` : this._sehbarIcon(s);
-      const tvKurz = !erg ? (s.tv || []).filter((t) => t.live !== false).map((t) => t.sender).join(" · ") : "";
+      const tvNamen = !erg ? (s.tv || []).filter((t) => t.live !== false).map((t) => t.sender).join(" · ") : "";
+      const tvKurz = tvNamen && s.tv_herkunft === "geschaetzt" ? `${tvNamen} (vermutlich)` : tvNamen;
       return `<div class="sp${auf ? " auf" : ""}"><button type="button" class="sp-zeile" data-aktion="spiel-auf" data-key="${esc(s.key)}">
         <div class="sp-datum"><b>${esc(this._uhr.kurz(s.anpfiff))}</b><small>${esc(this._uhr.uhrzeit(s.anpfiff))}${s.zeit_offen ? "?" : ""}</small></div>
         <div class="sp-text"><div>${s.heimspiel ? "<b>BVB</b> – " + esc(s.gegner) : esc(s.gegner) + " – <b>BVB</b>"}</div><small>${esc(s.wettbewerb)}${s.runde ? ` · ${esc(s.runde)}` : ""}${tvKurz ? ` · ${esc(tvKurz)}` : ""}</small></div>
@@ -2330,7 +2339,8 @@ class PebsBvbKarte extends HTMLElement {
   _erklSpielplan() {
     return this._erkl("So funktioniert der Spielplan", `
       <p>Alle Spiele der Profis: Bundesliga direkt von OpenLigaDB (alle 30 Minuten, am Spieltag alle 5 Minuten), Champions League, DFB-Pokal, Supercup und Testspiele aus der täglichen Claude-Recherche.</p>
-      <p>Rechts siehst du, ob du ein Spiel sehen kannst: <ha-icon class="sb-icon gut" icon="mdi:check-circle"></ha-icon> ja, <ha-icon class="sb-icon warnung" icon="mdi:help-circle"></ha-icon> vielleicht, <ha-icon class="sb-icon fehler" icon="mdi:close-circle"></ha-icon> nein, <ha-icon class="sb-icon info" icon="mdi:help-circle-outline"></ha-icon> noch unklar. Antippen klappt Ort, Sender und Sendebeginn auf. Ein „?“ hinter der Uhrzeit heißt: noch nicht genau angesetzt.</p>`);
+      <p>Rechts siehst du, ob du ein Spiel sehen kannst: <ha-icon class="sb-icon gut" icon="mdi:check-circle"></ha-icon> ja, <ha-icon class="sb-icon warnung" icon="mdi:help-circle"></ha-icon> vielleicht, <ha-icon class="sb-icon fehler" icon="mdi:close-circle"></ha-icon> nein, <ha-icon class="sb-icon info" icon="mdi:help-circle-outline"></ha-icon> noch unklar. Antippen klappt Ort, Sender und Sendebeginn auf. Ein „?“ hinter der Uhrzeit heißt: noch nicht genau angesetzt – bei Bundesligaspielen in mehr als vier Wochen mit Samstag 15:30 Uhr (englische Woche: Dienstag/Mittwoch 20:30 Uhr) ist das meist nur der Platzhalter, bis die DFL den Spieltag zeitgenau ansetzt.</p>
+      <p>Sender mit „(vermutlich)“ sind nach den TV-Rechten geschätzt; die Claude-Recherche prüft die Spiele der nächsten 45 Tage und ersetzt die Schätzung durch die echten Sender.</p>`);
   }
 
   // ------------------------------------------------------------ Tabellen
@@ -2350,7 +2360,7 @@ class PebsBvbKarte extends HTMLElement {
     const html = zeilen.map((z) => `<tr class="${z.bvb ? "bvb-zeile" : ""} zone-${zone(z.platz)}"><td class="nr">${z.platz}</td><td>${linkOk(z.logo) ? `<img class="logo" src="${esc(z.logo)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ""}${esc(z.team)}</td><td class="wert">${zahl(z.spiele)}</td><td class="wert schmal">${zahl(z.siege)}</td><td class="wert schmal">${zahl(z.unentschieden)}</td><td class="wert schmal">${zahl(z.niederlagen)}</td><td class="wert">${zahl(z.tore)}:${zahl(z.gegentore)}</td><td class="wert">${z.diff > 0 ? "+" : ""}${zahl(z.diff)}</td><td class="wert"><b>${zahl(z.punkte)}</b></td></tr>`).join("");
     const legende = this._tabelle === "bundesliga" ? `<div class="legende"><span class="zone-cl">Champions League</span><span class="zone-el">Europa League</span><span class="zone-conf">Conference League</span><span class="zone-rel">Relegation</span><span class="zone-ab">Abstieg</span></div>` : `<div class="legende"><span class="zone-cl">Achtelfinale</span><span class="zone-el">Play-offs</span><span class="zone-ab">ausgeschieden</span></div>`;
     const stand = this._tabelle === "bundesliga" ? this._stand(tab.stand, "OpenLigaDB") : this._stand(tab.zeit, tab.stand || "Claude-Recherche");
-    return [["wahl", chips], ["tabelle", `<div class="tabelle-rahmen"><table class="tab liga"><thead><tr><th>Pl</th><th>Verein</th><th>Sp</th><th class="schmal">S</th><th class="schmal">U</th><th class="schmal">N</th><th>Tore</th><th>Diff</th><th>Pkt</th></tr></thead><tbody>${html}</tbody></table></div>${legende}${stand}`], ["erkl", this._erklTabellen()]];
+    return [["wahl", chips], ["tabelle", `<div class="tabelle-rahmen"><table class="tbl liga"><thead><tr><th>Pl</th><th>Verein</th><th>Sp</th><th class="schmal">S</th><th class="schmal">U</th><th class="schmal">N</th><th>Tore</th><th>Diff</th><th>Pkt</th></tr></thead><tbody>${html}</tbody></table></div>${legende}${stand}`], ["erkl", this._erklTabellen()]];
   }
 
   _erklTabellen() {
@@ -2375,7 +2385,7 @@ class PebsBvbKarte extends HTMLElement {
     }
     const zeilen = liste.map((e) => `<tr class="${e.bvb || intern ? "bvb-zeile" : ""}"><td class="nr">${zahl(e.platz)}</td><td>${intern && e.nr !== undefined && e.nr !== null ? `<small>#${esc(e.nr)}</small> ` : ""}${esc(e.name)}${!intern && e.verein ? `<br><small>${esc(e.verein)}</small>` : ""}</td>${scorer ? `<td class="wert"><b>${zahl(e.scorer)}</b></td>` : ""}<td class="wert">${scorer ? zahl(e.tore) : `<b>${zahl(e.tore)}</b>`}</td>${scorer ? `<td class="wert">${zahl(e.vorlagen)}</td>` : e.elfmeter ? `<td class="wert"><small>${e.elfmeter} Elfm.</small></td>` : "<td></td>"}${e.spiele !== undefined && e.spiele !== null ? `<td class="wert"><small>${e.spiele} Sp.</small></td>` : "<td></td>"}</tr>`).join("");
     const kopf = `<tr><th>Pl</th><th>Spieler</th>${scorer ? "<th>Scorer</th>" : ""}<th>Tore</th><th>${scorer ? "Vorl." : ""}</th><th></th></tr>`;
-    return [["wahl", chips], ["liste", `<div class="tabelle-rahmen"><table class="tab"><thead>${kopf}</thead><tbody>${zeilen}</tbody></table></div>${stand}`], ["erkl", this._erklTorjaeger()]];
+    return [["wahl", chips], ["liste", `<div class="tabelle-rahmen"><table class="tbl"><thead>${kopf}</thead><tbody>${zeilen}</tbody></table></div>${stand}`], ["erkl", this._erklTorjaeger()]];
   }
 
   _erklTorjaeger() {
@@ -2421,7 +2431,7 @@ class PebsBvbKarte extends HTMLElement {
     } else html = spieler.map(zeile).join("");
     const ausfaelle = (k.spieler || []).filter((p) => p.status !== "fit").length;
     return `<div class="kader-kopf"><span><b>${(k.spieler || []).length}</b> Spieler${k.trainer ? ` · Trainer: <b>${esc(k.trainer)}</b>` : ""}</span><span class="${ausfaelle ? "orange" : "gruen"}">${ausfaelle ? `${ausfaelle} nicht fit` : "alle fit"}</span></div>
-      <div class="tabelle-rahmen"><table class="tab kader">${kopf}<tbody>${html}</tbody></table></div>${this._stand(k.stand, `${k.wettbewerb ? `Zahlen: ${k.wettbewerb}` : ""}${k.quelle ? ` · ${k.quelle}` : ""}`)}`;
+      <div class="tabelle-rahmen"><table class="tbl kader">${kopf}<tbody>${html}</tbody></table></div>${this._stand(k.stand, `${k.wettbewerb ? `Zahlen: ${k.wettbewerb}` : ""}${k.quelle ? ` · ${k.quelle}` : ""}`)}`;
   }
 
   _erklKader() {
@@ -2499,10 +2509,10 @@ class PebsBvbKarte extends HTMLElement {
     const offen = (r.offen || []).map((a) => `<li>${esc(a.grund)}</li>`).join("");
     const claude = `<h4><ha-icon icon="mdi:robot-outline"></ha-icon>Claude-Aufgabe (Recherche)</h4>
       <div class="hinweis-box"><ha-icon icon="mdi:calendar-sync"></ha-icon><div>${e.claude_plan ? `Läuft ${esc(e.claude_plan)}.` : "Zeitplan unbekannt."} Letzte tägliche Recherche: <b>${r.letzter_tageslauf ? esc(this._uhr.vor(r.letzter_tageslauf)) : "noch nie"}</b>.${offen ? `<br>Beim nächsten Lauf offen:<ul>${offen}</ul>` : "<br>Gerade ist nichts offen – Läufe ohne Aufgabe enden sofort."}</div></div>
-      ${laeufe ? `<div class="tabelle-rahmen"><table class="tab"><thead><tr><th>Wann</th><th>Aufgabe</th><th>Gespeichert</th></tr></thead><tbody>${laeufe}</tbody></table></div>` : ""}
+      ${laeufe ? `<div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Wann</th><th>Aufgabe</th><th>Gespeichert</th></tr></thead><tbody>${laeufe}</tbody></table></div>` : ""}
       <details class="erkl"><summary><ha-icon icon="mdi:text-box-outline"></ha-icon><span>Kurzer Text für die geplante Claude-Aufgabe</span></summary><div class="erkl-text"><p>Diesen Text braucht die Aufgabe nur einmal – die ausführliche Arbeitsanweisung kommt mit jedem Update der Integration (Dienst pebs_bvb.anweisung).</p><pre class="vorlage">${esc(r.aufgabe_text || "")}</pre><button type="button" class="knopf flach klein" data-aktion="kopieren-aufgabe"><ha-icon icon="mdi:content-copy"></ha-icon><span>Kopieren</span></button></div></details>`;
     const kanaele = (d.youtube_kanaele || []).length ? `<h4><ha-icon icon="mdi:youtube"></ha-icon>Offizielle Video-Kanäle</h4><div class="chips">${d.youtube_kanaele.map((k) => `<a class="chip" href="https://www.youtube.com/channel/${esc(k.id)}" target="_blank" rel="noopener">${esc(k.name)}</a>`).join("")}</div>` : "";
-    return [["abos", abos], ["status", `<h4><ha-icon icon="mdi:database-sync-outline"></ha-icon>Datenquellen</h4><div class="tabelle-rahmen"><table class="tab"><tbody>${status}</tbody></table></div>`], ["claude", claude], ["kanaele", kanaele], ["version", `<div class="stand">peBs BVB-Infos ${VERSION}</div>`], ["erkl", this._erklEinstellungen()]];
+    return [["abos", abos], ["status", `<h4><ha-icon icon="mdi:database-sync-outline"></ha-icon>Datenquellen</h4><div class="tabelle-rahmen"><table class="tbl"><tbody>${status}</tbody></table></div>`], ["claude", claude], ["kanaele", kanaele], ["version", `<div class="stand">peBs BVB-Infos ${VERSION}</div>`], ["erkl", this._erklEinstellungen()]];
   }
 
   _erklEinstellungen() {
@@ -2667,19 +2677,19 @@ class PebsBvbKarte extends HTMLElement {
       .bilanz-balken { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 6px 0 2px; background: var(--wash); }
       .b-s { background: var(--gruen); } .b-u { background: var(--ink2); opacity: .5; } .b-n { background: var(--rot); }
       .tabelle-rahmen { overflow-x: auto; margin: 4px 0; }
-      table.tab { width: 100%; border-collapse: collapse; font-size: 13px; }
-      table.tab th { text-align: left; font-size: 11px; color: var(--ink2); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--rand); white-space: nowrap; }
-      table.tab td { padding: 5px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; }
-      table.tab td.nr { color: var(--ink2); width: 28px; white-space: nowrap; } table.tab td.wert { text-align: right; white-space: nowrap; } table.tab th:nth-child(n+3) { text-align: right; }
-      table.tab tr.gruppe td { background: var(--wash); font-weight: 600; font-size: 12px; color: var(--ink2); }
-      table.tab tr.bvb-zeile td { background: color-mix(in srgb, var(--bvb) 22%, transparent); font-weight: 600; }
-      table.tab tr.ausfall td:first-child { box-shadow: inset 3px 0 0 var(--orange); }
+      table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+      table.tbl th { text-align: left; font-size: 11px; color: var(--ink2); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--rand); white-space: nowrap; }
+      table.tbl td { padding: 5px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; }
+      table.tbl td.nr { color: var(--ink2); width: 28px; white-space: nowrap; } table.tbl td.wert { text-align: right; white-space: nowrap; } table.tbl th:nth-child(n+3) { text-align: right; }
+      table.tbl tr.gruppe td { background: var(--wash); font-weight: 600; font-size: 12px; color: var(--ink2); }
+      table.tbl tr.bvb-zeile td { background: color-mix(in srgb, var(--bvb) 22%, transparent); font-weight: 600; }
+      table.tbl tr.ausfall td:first-child { box-shadow: inset 3px 0 0 var(--orange); }
       table.liga td .logo { margin-right: 6px; width: 18px; height: 18px; }
       table.liga tr.zone-cl td.nr { box-shadow: inset 3px 0 0 #1e88e5; } table.liga tr.zone-el td.nr { box-shadow: inset 3px 0 0 #fb8c00; }
       table.liga tr.zone-conf td.nr { box-shadow: inset 3px 0 0 #43a047; } table.liga tr.zone-rel td.nr { box-shadow: inset 3px 0 0 #fdd835; } table.liga tr.zone-ab td.nr { box-shadow: inset 3px 0 0 #e53935; }
       .legende { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--ink2); margin: 4px 0; } .legende span { border-left: 3px solid; padding-left: 5px; }
       .legende .zone-cl { border-color: #1e88e5; } .legende .zone-el { border-color: #fb8c00; } .legende .zone-conf { border-color: #43a047; } .legende .zone-rel { border-color: #fdd835; } .legende .zone-ab { border-color: #e53935; }
-      @media (max-width: 520px) { table.tab .schmal { display: none; } .bilanz b { font-size: 15px; } .paarung.gross { font-size: 15px; } .stand-gross { font-size: 22px; } .trikot { width: 84px; } .trikot-bild { width: 84px; height: 84px; } .trikot-ersatz { --mdc-icon-size: 80px; } .flock-nr { font-size: 26px; } }
+      @media (max-width: 520px) { table.tbl .schmal { display: none; } .bilanz b { font-size: 15px; } .paarung.gross { font-size: 15px; } .stand-gross { font-size: 22px; } .trikot { width: 84px; } .trikot-bild { width: 84px; height: 84px; } .trikot-ersatz { --mdc-icon-size: 80px; } .flock-nr { font-size: 26px; } }
       .vergleich-tab tr.erg-S td.erg { color: var(--gruen); } .vergleich-tab tr.erg-N td.erg { color: var(--rot); }
       .erg-chip { font-weight: 700; padding: 2px 8px; border-radius: 8px; background: var(--wash); } .erg-chip.erg-S { color: var(--gruen); } .erg-chip.erg-N { color: var(--rot); }
       .spielplan { display: flex; flex-direction: column; gap: 4px; }

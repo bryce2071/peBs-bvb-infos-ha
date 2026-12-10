@@ -146,9 +146,27 @@ def spiel_key(anpfiff: Any, gegner: Any) -> str:
 # ---------------------------------------------------------------- kleine Helfer
 
 
-def text(wert: Any, laenge: int = MAX_TEXT) -> str:
+def _text_teil(wert: Any) -> str:
+    """Ein Listeneintrag als Text – Einträge wie {"name": "Adeyemi", "minute": 13} werden zu „Adeyemi (13.)“."""
     if wert is None:
         return ""
+    if isinstance(wert, dict):
+        name = wert.get("name") or wert.get("titel")
+        if name:
+            minute = wert.get("minute")
+            return f"{name} ({minute}.)" if minute not in (None, "") else str(name)
+        return " ".join(str(v) for v in wert.values() if v not in (None, "") and not isinstance(v, (dict, list)))
+    return str(wert)
+
+
+def text(wert: Any, laenge: int = MAX_TEXT) -> str:
+    """Bereinigter Text; Listen (z. B. Torschützen) werden mit Komma verbunden statt als „['…']“ gezeigt."""
+    if wert is None:
+        return ""
+    if isinstance(wert, (list, tuple)):
+        wert = ", ".join(t for t in (_text_teil(x).strip() for x in wert) if t)
+    elif isinstance(wert, dict):
+        wert = _text_teil(wert)
     s = re.sub(r"\s+", " ", str(wert)).strip()
     return s[:laenge]
 
@@ -533,6 +551,20 @@ def spiele_vereinen(auto: list[dict[str, Any]], recherche: list[dict[str, Any]])
         s["key"] = spiel_key(s.get("anpfiff"), s.get("gegner"))
     liste.sort(key=lambda s: s.get("anpfiff") or "")
     return liste
+
+
+def platzhalter_zeit(spiel: dict[str, Any], jetzt: datetime, ab_tagen: int = 28) -> bool:
+    """True, wenn die Anstoßzeit aus OpenLigaDB wohl nur ein Platzhalter ist.
+
+    Noch nicht angesetzte Spieltage stehen dort mit Samstag 15:30 (englische Woche: Di/Mi 20:30). Erst für
+    Spiele, die mehr als ``ab_tagen`` Tage entfernt sind – nähere hat die DFL meist schon genau angesetzt.
+    """
+    t = zeit(spiel.get("anpfiff"))
+    if not t or t - jetzt < timedelta(days=ab_tagen):
+        return False
+    lt = lokal(t)
+    hm = (lt.hour, lt.minute)
+    return (lt.weekday() == 5 and hm == (15, 30)) or (lt.weekday() in (1, 2) and hm == (20, 30))
 
 
 def spiel_zustand(spiel: dict[str, Any], jetzt: datetime) -> str:

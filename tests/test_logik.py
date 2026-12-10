@@ -297,3 +297,23 @@ def test_offene_aufgaben():
     assert [a["fehlt"] for a in logik.offene_aufgaben(zustand, nach)] == [["video"]]
     zustand["video_gefunden"] = True
     assert logik.offene_aufgaben(zustand, nach) == []
+
+
+def test_text_aus_listen():
+    assert logik.text(["Adeyemi", "Reggiani"]) == "Adeyemi, Reggiani"
+    assert logik.text([{"name": "Guirassy", "minute": 63}, {"name": "Beier"}]) == "Guirassy (63.), Beier"
+    assert logik.text(None) == "" and logik.text("  a  b ") == "a b"
+    v, fehler = logik.recherche_pruefen({"vergleich": {"gegner": "FC Augsburg", "letzte": [
+        {"datum": "2026-03-14", "heim": "Borussia Dortmund", "gast": "FC Augsburg", "ergebnis": "2:0",
+         "torschuetzen": ["Adeyemi", "Reggiani"]}]}}, date(2026, 12, 10))
+    assert not fehler and v["vergleich"]["letzte"][0]["torschuetzen"] == "Adeyemi, Reggiani"
+
+
+def test_platzhalter_zeit():
+    jetzt = datetime(2026, 12, 10, 19, 0, tzinfo=UTC)
+    assert logik.platzhalter_zeit({"anpfiff": "2027-05-22T13:30:00+00:00"}, jetzt)  # Sa 15:30, weit weg
+    assert logik.platzhalter_zeit({"anpfiff": "2027-03-02T19:30:00+00:00"}, jetzt)  # Di 20:30, englische Woche
+    assert not logik.platzhalter_zeit({"anpfiff": "2027-01-23T17:30:00+00:00"}, jetzt)  # Sa 18:30 = angesetzt
+    assert not logik.platzhalter_zeit({"anpfiff": "2026-12-19T14:30:00+00:00"}, jetzt)  # zu nah
+    assert not logik.platzhalter_zeit({"anpfiff": "2027-02-26T19:30:00+00:00"}, jetzt)  # Freitag 20:30
+    assert not logik.platzhalter_zeit({}, jetzt)
