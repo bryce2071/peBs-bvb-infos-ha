@@ -77,10 +77,15 @@ def test_vergleich_openliga():
            ol_spiel(3, "2024-10-26T13:30:00Z", FCA, BVB, 8, fertig=True, tore=[tor(4, 1, 0, 5, "D"),
                                                                              tor(5, 1, 1, 50, "E"),
                                                                              tor(6, 2, 1, 70, "F")])]
-    v = logik.ol_vergleich(roh, 7)
+    # Nutzer-Ligen in OpenLigaDB wiederholen echte Spiele („Liga17“) oder führen eigene – nicht mitzählen
+    doppelt = {**roh[0], "matchID": 91, "leagueName": "Liga17", "leagueShortcut": "liga17", "leagueId": 9001}
+    fremd = {**roh[1], "matchID": 92, "matchDateTimeUTC": "2019-05-01T14:30:00Z", "leagueName": "Tipprunde Büro",
+             "leagueShortcut": "tipp", "leagueId": 9002}
+    v = logik.ol_vergleich([doppelt, fremd, *roh], 7)
     assert (v["spiele"], v["siege"], v["unentschieden"], v["niederlagen"]) == (3, 1, 0, 2)
     assert (v["tore"], v["gegentore"]) == (3, 3)
     assert v["letzte"][0]["datum"] == "2026-03-14" and v["letzte"][0]["ausgang"] == "S"
+    assert v["letzte"][0]["wettbewerb"].startswith("1. Fußball-Bundesliga")
     assert v["letzte"][2]["ergebnis"] == "2:1" and v["letzte"][2]["ausgang"] == "N"
 
 
@@ -238,6 +243,26 @@ def test_news():
     assert len(alle) == 3  # „BVB gewinnt spät gegen Inter“ nur einmal
     assert alle[0]["titel"].startswith("Kovač")
     assert logik.rss_lesen("<kaputt", {"id": "x"}) == []
+
+
+def test_news_ohne_shop_und_seiten():
+    def item(titel: str, quelle: str, beschreibung: str = "") -> str:
+        return (f"<item><title>{titel} - {quelle}</title><link>https://news.google.com/rss/articles/{len(titel)}</link>"
+                f"<pubDate>Thu, 10 Dec 2026 12:00:00 GMT</pubDate><description>{beschreibung}</description>"
+                f'<source url="https://www.bvb.de">{quelle}</source></item>')
+
+    rss = ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>bvb.de</title>'
+           + item("Login", "BVB.de") + item("SINGEN", "BVB.de") + item("26/27HW", "Offizieller BVB-Fanshop")
+           + item("BVB Schnapsglas 7cl (2 St.)", "Offizieller BVB-Fanshop")
+           + item("Förderkurs Dienstag 9 bis 11 Jahre", "BVB.de")
+           + item("BVB im Jahresendspurt ohne Kobel", "BVB.de",
+                  "&lt;a href=\"x\"&gt;BVB im Jahresendspurt ohne Kobel&lt;/a&gt;&amp;nbsp;&lt;font&gt;BVB.de&lt;/font&gt;")
+           + "</channel></rss>")
+    news = logik.rss_lesen(rss, {"id": "bvb", "name": "BVB.de", "offiziell": True})
+    assert [n["titel"] for n in news] == ["BVB im Jahresendspurt ohne Kobel"]
+    assert news[0]["text"] == "" and news[0]["offiziell"]  # Beschreibung = nur Titel und Quelle
+    assert logik.news_brauchbar("Stimmen nach Inter Mailand", "BVB-TV")
+    assert not logik.news_brauchbar("6. Spieltag", "BVB-TV")
 
 
 def test_videos():

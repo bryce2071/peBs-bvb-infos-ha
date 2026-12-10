@@ -10,7 +10,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [

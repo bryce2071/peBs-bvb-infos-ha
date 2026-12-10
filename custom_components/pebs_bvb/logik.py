@@ -314,12 +314,29 @@ def _plaetze(liste: list[dict[str, Any]], feld: str) -> None:
         e["platz"] = platz
 
 
+_OL_WETTBEWERB = re.compile(r"bundesliga|pokal|champions|europa|conference|supercup", re.IGNORECASE)
+
+
+def _ol_offiziell(s: dict[str, Any]) -> bool:
+    """Spiele aus den offiziellen OpenLigaDB-Ligen zuerst (Nutzer-Ligen wie „Liga17“ wiederholen Spiele)."""
+    name = str(s.get("leagueName") or "")
+    return str(s.get("leagueShortcut") or "").lower() == "bl1" or name.startswith("1. Fußball-Bundesliga")
+
+
 def ol_vergleich(roh: Any, team_id: int, max_spiele: int = 10) -> dict[str, Any]:
-    """Direkter Vergleich aus ``getmatchdata/<team1>/<team2>`` (nur, was OpenLigaDB kennt – Bundesliga, Pokal)."""
+    """Direkter Vergleich aus ``getmatchdata/<team1>/<team2>`` (nur, was OpenLigaDB kennt – Bundesliga, Pokal).
+
+    OpenLigaDB enthält auch Ligen von Nutzern (Tipprunden), die echte Spiele noch einmal führen – deshalb
+    nur Wettbewerbe mit passendem Namen und jedes Spiel (Tag + Mannschaften) nur einmal.
+    """
     spiele = []
     bilanz = {"spiele": 0, "siege": 0, "unentschieden": 0, "niederlagen": 0, "tore": 0, "gegentore": 0}
-    for s in roh if isinstance(roh, list) else []:
+    gesehen: set[tuple[str, frozenset[Any]]] = set()
+    liste = [s for s in roh if isinstance(s, dict)] if isinstance(roh, list) else []
+    for s in sorted(liste, key=lambda s: 0 if _ol_offiziell(s) else 1):
         if not s.get("matchIsFinished"):
+            continue
+        if not _ol_offiziell(s) and not _OL_WETTBEWERB.search(str(s.get("leagueName") or "")):
             continue
         t1, t2 = s.get("team1") or {}, s.get("team2") or {}
         if team_id not in (t1.get("teamId"), t2.get("teamId")):
@@ -327,14 +344,19 @@ def ol_vergleich(roh: Any, team_id: int, max_spiele: int = 10) -> dict[str, Any]
         p1, p2, _ = _ol_ergebnis(s)
         if p1 is None or p2 is None:
             continue
+        dt = zeit(s.get("matchDateTimeUTC")) or zeit(s.get("matchDateTime"))
+        tag = lokal(dt).date().isoformat() if dt else ""
+        schluessel = (tag, frozenset((t1.get("teamId"), t2.get("teamId"))))
+        if not tag or schluessel in gesehen:
+            continue
+        gesehen.add(schluessel)
         heim = t1.get("teamId") == team_id
         eigene, fremde = (p1, p2) if heim else (p2, p1)
         bilanz["spiele"] += 1
         bilanz["tore"] += eigene
         bilanz["gegentore"] += fremde
         bilanz["siege" if eigene > fremde else "niederlagen" if eigene < fremde else "unentschieden"] += 1
-        dt = zeit(s.get("matchDateTimeUTC")) or zeit(s.get("matchDateTime"))
-        spiele.append({"datum": lokal(dt).date().isoformat() if dt else "", "wettbewerb": text(s.get("leagueName"), 60),
+        spiele.append({"datum": tag, "wettbewerb": text(s.get("leagueName"), 60),
                        "heim": text(t1.get("teamName"), 60), "gast": text(t2.get("teamName"), 60),
                        "ergebnis": f"{p1}:{p2}", "ausgang": "S" if eigene > fremde else "N" if eigene < fremde else "U"})
     spiele.sort(key=lambda x: x["datum"], reverse=True)
@@ -958,6 +980,31 @@ def _ohne_html(wert: str | None) -> str:
     return text(re.sub(r"<[^>]+>", " ", html.unescape(wert or "")), 300)
 
 
+# Seiten, die über die Google-News-Suche nach bvb.de mitkommen, aber keine News sind
+_KEINE_NEWS_QUELLEN = ("fanshop",)
+_KEINE_NEWS_TITEL = re.compile(
+    r"^(login|anmeld|registrier|warenkorb|newsletter|impressum|datenschutz|kontakt|suche)\b"
+    r"|förderkurs|feriencamp|fußballschule|fussballschule|probetraining|torwartschule",
+    re.IGNORECASE,
+)
+
+
+def news_brauchbar(titel: str, medium: str = "") -> bool:
+    """False für Shop-Artikel, Formulare und Seitentitel ohne Meldung (z. B. „Login“, „SINGEN“, „26/27HW“)."""
+    if len(titel.split()) < 3:
+        return False
+    if any(q in (medium or "").lower() for q in _KEINE_NEWS_QUELLEN):
+        return False
+    return not _KEINE_NEWS_TITEL.search(titel)
+
+
+def _ohne_titel(beschreibung: str, titel: str) -> str:
+    """Google News wiederholt in der Beschreibung nur Titel und Quelle – dann keinen Text zeigen."""
+    t = re.sub(r"[^a-z0-9]+", "", _grund(titel))
+    b = re.sub(r"[^a-z0-9]+", "", _grund(beschreibung))
+    return "" if t and b.startswith(t) else beschreibung
+
+
 def rss_lesen(inhalt: str, quelle: dict[str, Any]) -> list[dict[str, Any]]:
     """RSS 2.0 (Google News, kicker) oder Atom → News-Einträge."""
     try:
@@ -975,9 +1022,12 @@ def rss_lesen(inhalt: str, quelle: dict[str, Any]) -> list[dict[str, Any]]:
             titel = titel[: -len(medium) - 3].strip()
         elif not medium and quelle.get("id") != "kicker" and " - " in titel:
             titel, medium = (x.strip() for x in titel.rsplit(" - ", 1))
+        if not news_brauchbar(titel, medium):
+            continue
         offiziell = bool(quelle.get("offiziell")) or "bvb.de" in verweis
         aus.append({"titel": titel, "link": verweis, "quelle": medium or quelle.get("name") or "",
-                    "datum": _rss_zeit(item.findtext("pubDate")), "text": _ohne_html(item.findtext("description")),
+                    "datum": _rss_zeit(item.findtext("pubDate")),
+                    "text": _ohne_titel(_ohne_html(item.findtext("description")), titel),
                     "feed": quelle.get("id"), "offiziell": offiziell})
     for e in wurzel.findall("atom:entry", _NS):
         titel = text(e.findtext("atom:title", default="", namespaces=_NS), 240)
