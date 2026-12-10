@@ -100,8 +100,17 @@ class BvbKern:
                 else:
                     leer[k] = v
             self.daten = leer
+        self._nach_update()
         self.aufgabe = await self.hass.async_add_executor_job(AUFGABE.read_text, "utf-8")
         self._ansicht_bauen()
+
+    def _nach_update(self) -> None:
+        """Nach einer neuen Version: Zwischengespeichertes, das die Logik berechnet, neu aufbereiten."""
+        auto = self.daten["auto"]
+        auto["news"] = logik.news_vereinen([auto.get("news") or []], NEWS_MAX)  # Filter gelten auch für Altes
+        if self.daten.get("version") != VERSION:
+            auto["vergleiche_ol"] = {}  # direkter Vergleich wird beim nächsten Takt neu geholt
+            self.daten["version"] = VERSION
 
     async def async_start(self) -> None:
         self._ab = async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT))

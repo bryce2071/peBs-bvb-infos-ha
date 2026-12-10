@@ -1077,9 +1077,12 @@ def _titel_schluessel(t: str) -> str:
 
 
 def news_vereinen(listen: list[list[dict[str, Any]]], max_anzahl: int) -> list[dict[str, Any]]:
+    """Neue und gespeicherte News zusammenführen – dieselben Filter gelten auch für schon Gespeichertes."""
     gesehen: dict[str, dict[str, Any]] = {}
     for liste in listen:
         for n in liste:
+            if not isinstance(n, dict) or not news_brauchbar(str(n.get("titel") or ""), str(n.get("quelle") or "")):
+                continue
             k = _titel_schluessel(n["titel"])
             if not k:
                 continue
@@ -1087,7 +1090,7 @@ def news_vereinen(listen: list[list[dict[str, Any]]], max_anzahl: int) -> list[d
                 vorher = gesehen[k]
                 vorher["offiziell"] = vorher["offiziell"] or n["offiziell"]
                 continue
-            gesehen[k] = dict(n)
+            gesehen[k] = {**n, "text": _ohne_titel(str(n.get("text") or ""), n["titel"])}
     return sorted(gesehen.values(), key=lambda n: n.get("datum") or "", reverse=True)[:max_anzahl]
 
 

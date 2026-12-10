@@ -317,3 +317,15 @@ def test_platzhalter_zeit():
     assert not logik.platzhalter_zeit({"anpfiff": "2026-12-19T14:30:00+00:00"}, jetzt)  # zu nah
     assert not logik.platzhalter_zeit({"anpfiff": "2027-02-26T19:30:00+00:00"}, jetzt)  # Freitag 20:30
     assert not logik.platzhalter_zeit({}, jetzt)
+
+
+def test_news_alte_eintraege_bereinigt():
+    alt = [{"titel": "Login", "link": "https://x/1", "quelle": "BVB.de", "datum": "2026-12-10T10:00:00+00:00",
+            "text": "Login BVB.de", "feed": "bvb", "offiziell": True},
+           {"titel": "BVB Pilstulpe 0,3l im Angebot", "link": "https://x/2", "quelle": "Offizieller BVB-Fanshop",
+            "datum": "2026-12-10T09:00:00+00:00", "text": "", "feed": "bvb", "offiziell": True},
+           {"titel": "BVB im Jahresendspurt ohne Kobel", "link": "https://x/3", "quelle": "BVB.de",
+            "datum": "2026-12-10T08:00:00+00:00", "text": "BVB im Jahresendspurt ohne Kobel BVB.de", "feed": "bvb",
+            "offiziell": True}]
+    neu = logik.news_vereinen([alt], 10)
+    assert [n["titel"] for n in neu] == ["BVB im Jahresendspurt ohne Kobel"] and neu[0]["text"] == ""
