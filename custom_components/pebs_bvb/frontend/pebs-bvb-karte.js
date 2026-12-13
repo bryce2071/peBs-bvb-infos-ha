@@ -10,7 +10,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -2318,11 +2318,13 @@ class PebsBvbKarte extends HTMLElement {
       }
       const kanaele = ((this._d && this._d.youtube_kanaele) || []).map((k) => k.name).filter(Boolean).join(", ");
       const wege = [kanaele ? `alle 10 Minuten in den offiziellen YouTube-Kanälen (${esc(kanaele)})` : "",
-        "bei jedem Lauf der Claude-Aufgabe auf sportschau.de, zdf.de, sport.sky.de und YouTube"].filter(Boolean).join(" und ");
-      return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4>${this._leer("mdi:movie-search-outline", `Noch kein offizielles, kostenloses Video zu diesem Spiel. Gesucht wird bis ${esc(this._sucheBis(l))}: ${wege}.`)}${this._jetztSuchen()}`;
+        "bei jedem Lauf der Claude-Aufgabe auf zdf.de, sportschau.de, bundesliga.com und den YouTube-Kanälen der Sender"].filter(Boolean).join(" und ");
+      const bundesliga = l.wettbewerb === "Bundesliga" ? " Frei abrufbare Zusammenfassungen gibt es bei Bundesliga-Spielen meist erst ab Montag (ZDF) bzw. Dienstag (bundesliga.com)." : "";
+      return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4>${this._leer("mdi:movie-search-outline", `Noch kein offizielles, kostenloses Video zu diesem Spiel. Gesucht wird bis ${esc(this._sucheBis(l))}: ${wege}.${bundesliga}`)}${this._jetztSuchen()}`;
     }
     const id = youtubeId(v.url);
-    const titel = `<div class="video-titel"><b>${esc(v.titel || "Zusammenfassung")}</b><br><small>${esc(v.quelle || "")}${v.datum ? ` · ${esc(this._uhr.vor(v.datum))}` : ""} · <a href="${esc(v.url)}" target="_blank" rel="noopener">öffnen ↗</a></small></div>`;
+    const ausblenden = `<button type="button" class="textknopf" data-aktion="video-ausblenden" data-key="${esc(l.key || "")}" title="Dieses Video nicht mehr anzeigen und nie wieder vorschlagen (z. B. weil es ein Abo braucht) – die Suche nach einem anderen läuft weiter">Ausblenden</button>`;
+    const titel = `<div class="video-titel"><b>${esc(v.titel || "Zusammenfassung")}</b><br><small>${esc(v.quelle || "")}${v.datum ? ` · ${esc(this._uhr.vor(v.datum))}` : ""} · <a href="${esc(v.url)}" target="_blank" rel="noopener">öffnen ↗</a> · ${ausblenden}</small></div>`;
     if (id) {
       return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4><div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${titel}`;
     }
@@ -2347,8 +2349,9 @@ class PebsBvbKarte extends HTMLElement {
     return this._erkl("So funktioniert „Letztes Spiel“", `
       <p><b>Ergebnis und Tore</b> kommen sofort nach Abpfiff (Bundesliga: OpenLigaDB, sonst ESPN), die <b>Statistik</b> (Ballbesitz, Schüsse, Ecken …) und die <b>Aufstellung</b> von ESPN.</p>
       <p><b>Noten und Bewertungen:</b> Nach dem Spiel holt die Claude-Aufgabe die kicker-Noten (1 = sehr gut, 6 = ungenügend; grün bis 2,0) und eine Bewertung von 0 bis 10 (z. B. FotMob; grün ab 7,5). Der <b>beste BVB-Spieler</b> erscheint mit Name und Rückennummer oben rechts auf dem Trikot.</p>
-      <p><b>Video:</b> Sobald ein offizieller, kostenloser Sender (DAZN, Sky, Sportschau, ZDF, Prime Video, Bundesliga oder der BVB selbst) eine Zusammenfassung veröffentlicht, erscheint sie hier – YouTube-Videos direkt eingebettet, andere (z. B. sport.sky.de) als Link. Nie Videos von Privatleuten.</p>
-      <p><b>Wie lange gesucht wird:</b> bis 3 Tage nach dem Spiel oder bis alles da ist. Die Integration schaut alle 10 Minuten in die offiziellen YouTube-Kanäle; die Claude-Aufgabe sucht bei jedem Lauf (laut Zeitplan in den Einstellungen) Video, Noten, besten Spieler und Spielbericht – zusätzlich auf sportschau.de, zdf.de und sport.sky.de. Gibt es zuerst nur Bewertungen, sucht sie noch einen Tag lang nach den kicker-Noten.</p>
+      <p><b>Video:</b> Nur offizielle Zusammenfassungen, die in Deutschland <b>ohne Login und ohne Abo</b> laufen: YouTube-Videos aus den Kanälen von Sendern und Vereinen (direkt eingebettet) sowie Videoseiten von zdf.de, sportschau.de, ardmediathek.de und bundesliga.com (als Link). Seiten mit Login oder Abo (z. B. sport.sky.de, DAZN, RTL+) lehnt die Integration ab, ebenso Re-Uploads von Privatkanälen. Der offizielle Bundesliga-Kanal auf YouTube ist in Deutschland gesperrt. Bei Bundesliga-Spielen gibt es frei abrufbare Zusammenfassungen meist erst ab Montag (Kanäle des ZDF) bzw. ab Dienstag (bundesliga.com, englischer Kommentar).</p>
+      <p><b>Ausblenden:</b> Passt ein Video nicht (z. B. doch nur mit Abo), unter dem Video auf „Ausblenden“ tippen. Es wird dann nie wieder vorgeschlagen, und die Suche nach einem anderen läuft weiter, solange das Spiel nachbereitet wird.</p>
+      <p><b>Wie lange gesucht wird:</b> bis 3 Tage nach dem Spiel oder bis alles da ist. Die Integration schaut alle 10 Minuten in die offiziellen YouTube-Kanäle; die Claude-Aufgabe sucht bei jedem Lauf (laut Zeitplan in den Einstellungen) Video, Noten, besten Spieler und Spielbericht – zusätzlich auf zdf.de, sportschau.de und bundesliga.com. Gibt es zuerst nur Bewertungen, sucht sie noch einen Tag lang nach den kicker-Noten.</p>
       <p><b>Jetzt suchen</b> (oder „Aktualisieren“ oben): ruft die eigenen Quellen sofort ab und startet die Claude-Aufgabe gleich, wenn noch etwas offen ist – sofern der <b>Sofort-Start</b> in den Einstellungen eingerichtet ist. Unter den Knöpfen oben steht, ob gestartet wurde; die Ergebnisse erscheinen nach ein paar Minuten von selbst. Ist nichts mehr offen, wird nichts gestartet.</p>`);
   }
 
@@ -2613,6 +2616,16 @@ class PebsBvbKarte extends HTMLElement {
         await this._laden();
         const fehler = Object.values(this._d?.status || {}).filter((s) => s.fehler && s.fehler_zeit && Date.now() - new Date(s.fehler_zeit) < 60000).map((s) => s.fehler);
         return fehler.length ? fehler.join("; ") : true;
+      });
+      return;
+    }
+    if (a === "video-ausblenden") {
+      this._sp.speichern(el, async () => {
+        if (!window.confirm("Dieses Video nicht mehr anzeigen? Es wird nie wieder vorgeschlagen; die Suche nach einem anderen läuft weiter.")) return null;
+        const daten = el.dataset.key ? { key: el.dataset.key } : {};
+        await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "video_ausblenden", service_data: daten, return_response: true });
+        await this._laden();
+        return true;
       });
       return;
     }

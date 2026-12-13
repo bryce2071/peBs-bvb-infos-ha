@@ -85,7 +85,7 @@ assert.ok(karte._d, "Daten nicht geladen");
 const html = (teile) => teile.map(([, h]) => h).join("\n");
 const erwartet = {
   spiel: ["Kann ich das Spiel sehen?", "RB Leipzig", "Wo läuft das Spiel?", "So funktioniert"],
-  letztes: ["youtube-nocookie.com/embed/BBBBBBBBBBB", "Bester BVB-Spieler", "Noten und Bewertungen", "Serhou Guirassy"],
+  letztes: ["Ausblenden", "youtube-nocookie.com/embed/BBBBBBBBBBB", "Bester BVB-Spieler", "Noten und Bewertungen", "Serhou Guirassy"],
   spielplan: ["Kommende Spiele", "Letzte Ergebnisse"],
   tabellen: ["bvb-zeile", "Champions League"],
   torjaeger: ["Kane"],

@@ -115,6 +115,16 @@
           "description": "Only shown in the card."
         }
       }
+    },
+    "video_ausblenden": {
+      "name": "Hide video",
+      "description": "Stop showing the video of a match and never suggest it again (e.g. because it needs a subscription). The search for another one continues.",
+      "fields": {
+        "key": {
+          "name": "Match",
+          "description": "Match key (YYYY-MM-DD|opponent); empty = last match."
+        }
+      }
     }
   }
 }

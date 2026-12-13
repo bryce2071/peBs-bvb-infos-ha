@@ -32,6 +32,7 @@ from .const import (
     DIENST_EINSTELLUNGEN,
     DIENST_OFFENE_RECHERCHE,
     DIENST_RECHERCHE_SPEICHERN,
+    DIENST_VIDEO_AUSBLENDEN,
     DOMAIN,
     KARTE_URL,
     NAME,
@@ -51,7 +52,7 @@ from .kern import BvbKern
 PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 DIENSTE = (DIENST_ANWEISUNG, DIENST_OFFENE_RECHERCHE, DIENST_RECHERCHE_SPEICHERN, DIENST_AKTUALISIEREN,
-           DIENST_EINSTELLUNGEN)
+           DIENST_EINSTELLUNGEN, DIENST_VIDEO_AUSBLENDEN)
 # Geprüft wird im Kern selbst (die Recherche ist ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
 

@@ -13,6 +13,7 @@ import html
 import re
 from typing import Any
 import unicodedata
+from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
@@ -33,6 +34,7 @@ from .const import (
     NACHBEREITUNG_STUNDEN,
     SOFORT_MAX_STUNDE,
     TAGESRECHERCHE_STUNDEN,
+    VIDEO_SEITEN,
 )
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -847,9 +849,12 @@ def _bericht(b: Any, fehler: list[str]) -> dict[str, Any] | None:
                               "gegner": text(st.get("gegner"), 20), "einheit": ""})
     video = b.get("video") if isinstance(b.get("video"), dict) else None
     video_daten = None
-    if video and link(video.get("url"), nur_https=True):
+    if video and video_erlaubt(video.get("url")):
         video_daten = {"url": link(video.get("url"), nur_https=True), "titel": text(video.get("titel"), 160),
                        "quelle": text(video.get("quelle"), 60), "datum": iso(zeit(video.get("datum"))) or ""}
+    elif video and link(video.get("url"), nur_https=True):
+        fehler.append("spielbericht.video: nur frei abrufbare Seiten (YouTube-Kanal eines Senders oder Vereins, "
+                      "zdf.de, sportschau.de, ardmediathek.de, bundesliga.com) – keine mit Login oder Abo")
     elif video:
         fehler.append("spielbericht.video: url muss mit https:// beginnen")
     bester = b.get("bester_spieler") if isinstance(b.get("bester_spieler"), dict) else None
@@ -1115,14 +1120,18 @@ def youtube_lesen(inhalt: str, kanal: str) -> list[dict[str, Any]]:
 _HIGHLIGHT_WOERTER = ("highlight", "zusammenfassung", "alle tore", "spielbericht", "extended", "recap")
 
 
-def highlight_finden(videos: list[dict[str, Any]], spiel: dict[str, Any]) -> dict[str, Any] | None:
+def highlight_finden(videos: list[dict[str, Any]], spiel: dict[str, Any], abgelehnt: Any = ()
+                     ) -> dict[str, Any] | None:
     """Offizielles Zusammenfassungs-Video zum Spiel: BVB und Gegner im Titel, „Highlights“/„Zusammenfassung“, nach
-    dem Anpfiff veröffentlicht. Reihenfolge der Kanäle = Vorrang."""
+    dem Anpfiff veröffentlicht, nicht ausgeblendet. Reihenfolge der Kanäle = Vorrang."""
     anpfiff = zeit(spiel.get("anpfiff"))
     if not anpfiff:
         return None
     gegner = spiel.get("gegner") or ""
+    gesperrt = set(abgelehnt or ())
     for v in videos:
+        if video_schluessel(v.get("url")) in gesperrt:
+            continue
         t = v.get("titel") or ""
         tl = _grund(t)
         if not any(w in t.lower() for w in _HIGHLIGHT_WOERTER):
@@ -1142,6 +1151,22 @@ def highlight_finden(videos: list[dict[str, Any]], spiel: dict[str, Any]) -> dic
 def youtube_id(url: str) -> str:
     m = re.search(r"(?:v=|youtu\.be/|/embed/|/shorts/)([A-Za-z0-9_-]{11})", url or "")
     return m.group(1) if m else ""
+
+
+def video_erlaubt(url: Any) -> bool:
+    """Nur frei abrufbare Seiten (siehe VIDEO_SEITEN) – keine mit Login oder Abo wie sport.sky.de."""
+    u = link(url, nur_https=True)
+    if not u:
+        return False
+    host = (urlparse(u).hostname or "").lower()
+    return any(host == s or host.endswith("." + s) for s in VIDEO_SEITEN)
+
+
+def video_schluessel(url: Any) -> str:
+    """Vergleichswert eines Videos: YouTube-Kennung oder die Adresse ohne Anker und Schrägstrich am Ende."""
+    u = text(url, 2000)
+    yid = youtube_id(u)
+    return f"yt:{yid}" if yid else u.split("#")[0].rstrip("/").lower()
 
 
 # ---------------------------------------------------------------- Was soll Claude recherchieren?

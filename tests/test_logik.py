@@ -360,3 +360,22 @@ def test_news_alte_eintraege_bereinigt():
             "offiziell": True}]
     neu = logik.news_vereinen([alt], 10)
     assert [n["titel"] for n in neu] == ["BVB im Jahresendspurt ohne Kobel"] and neu[0]["text"] == ""
+
+
+def test_video_nur_frei_abrufbar():
+    assert logik.video_erlaubt("https://www.youtube.com/watch?v=abcdefghijk")
+    assert logik.video_erlaubt("https://youtu.be/abcdefghijk")
+    assert logik.video_erlaubt("https://www.zdf.de/sport/video-100.html")
+    assert logik.video_erlaubt("https://www.sportschau.de/fussball/bundesliga/video.html")
+    assert logik.video_erlaubt("https://www.bundesliga.com/de/bundesliga/videos/x")
+    assert not logik.video_erlaubt("https://sport.sky.de/fussball/artikel/x/1/2")
+    assert not logik.video_erlaubt("https://www.dazn.com/de-DE/x")
+    assert not logik.video_erlaubt("https://www.youtube.com.boese.de/watch?v=abcdefghijk")
+    assert not logik.video_erlaubt("http://www.youtube.com/watch?v=abcdefghijk")
+    assert logik.video_schluessel("https://youtu.be/abcdefghijk") == logik.video_schluessel(
+        "https://www.youtube.com/watch?v=abcdefghijk&t=3") == "yt:abcdefghijk"
+    spiel = {"anpfiff": "2026-12-12T14:30:00+00:00", "gegner": "FC Augsburg"}
+    videos = [{"titel": "Borussia Dortmund - FC Augsburg | Highlights", "url": "https://youtu.be/abcdefghijk",
+               "datum": "2026-12-13T10:00:00+00:00"}]
+    assert logik.highlight_finden(videos, spiel)
+    assert logik.highlight_finden(videos, spiel, {"yt:abcdefghijk"}) is None

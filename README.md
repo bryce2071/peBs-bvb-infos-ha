@@ -24,8 +24,9 @@ with injuries, transfers and news. German user interface.*
   LIVE-Streifen auf allen Reitern.
 - **Letztes Spiel:** Ergebnis, Torschützen, Statistik, Aufstellung, **kicker-Noten und Bewertungen** aller
   BVB-Spieler, bester Spieler, Spielbericht und das **offizielle, kostenlose Video** (DAZN, Sky, Sportschau, ZDF,
-  Prime Video, Bundesliga, BVB – nie Uploads von Privatleuten) direkt in der Karte. Gesucht wird **bis 3 Tage nach dem
-  Spiel** oder bis alles da ist; **„Jetzt suchen“** startet die Suche sofort.
+  Prime Video, BVB – nur ohne Login und Abo, nie Uploads von Privatleuten) direkt in der Karte. Gesucht wird **bis 3 Tage
+  nach dem Spiel** oder bis alles da ist; **„Jetzt suchen“** startet die Suche sofort, **„Ausblenden“** verwirft ein
+  unpassendes Video für immer.
 - **Sofort-Start:** „Aktualisieren“ ruft die eigenen Quellen ab und startet zusätzlich die geplante Claude-Aufgabe,
   wenn etwas offen ist (einmal einen API-Token der Aufgabe in der Karte eintragen).
 - **Trikot oben rechts:** das aktuelle Heimtrikot mit **Name und Rückennummer des besten BVB-Spielers** im letzten
@@ -85,6 +86,7 @@ type: custom:pebs-bvb-karte
 | `pebs_bvb.offene_recherche` | Für die Claude-Aufgabe: was jetzt zu recherchieren ist (tag, tv, nachbereitung) mit Kontext; `alles: true` erzwingt alles |
 | `pebs_bvb.recherche_speichern` | Für die Claude-Aufgabe: Recherche speichern (`daten`: spiele, vergleich, kader, transfers, tabellen, torjaeger, spielbericht, trikot, youtube_kanaele, news_highlights); antwortet mit gespeicherten Teilen und Fehlern |
 | `pebs_bvb.aktualisieren` | OpenLigaDB, ESPN, News und Videos sofort abrufen (`teil`); mit `claude: true` zusätzlich die Claude-Aufgabe starten, wenn etwas offen ist (braucht den Sofort-Start) |
+| `pebs_bvb.video_ausblenden` | Angezeigtes Video eines Spiels (`key`, leer = letztes) nicht mehr zeigen und nie wieder vorschlagen; die Suche läuft weiter |
 | `pebs_bvb.einstellungen` | Abos (`free_tv`, `prime`, `sky`, `dazn`, `magenta`, `rtlplus`) und Anzeige des Zeitplans |
 
 ## Sensoren

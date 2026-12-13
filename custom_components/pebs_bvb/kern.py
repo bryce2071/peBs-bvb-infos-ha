@@ -37,9 +37,11 @@ from .const import (
     DIENST_EINSTELLUNGEN,
     DIENST_OFFENE_RECHERCHE,
     DIENST_RECHERCHE_SPEICHERN,
+    DIENST_VIDEO_AUSBLENDEN,
     ESPN_LIGEN,
     LIVE_DAUER_MIN,
     LIVE_VORLAUF_MIN,
+    MAX_ABGELEHNT,
     NAME,
     NEWS_MAX,
     NEWS_QUELLEN,
@@ -93,6 +95,7 @@ def _leer() -> dict[str, Any]:
                  "videos": {}, "vergleiche_ol": {}, "espn_ids": {}},
         "status": {},
         "sofort": {},
+        "abgelehnte_videos": [],  # ausgeblendete Videos: [{url, schluessel, key, titel, zeit}]
     }
 
 
@@ -137,6 +140,15 @@ class BvbKern:
         """Nach einer neuen Version: Zwischengespeichertes, das die Logik berechnet, neu aufbereiten."""
         auto = self.daten["auto"]
         auto["news"] = logik.news_vereinen([auto.get("news") or []], NEWS_MAX)  # Filter gelten auch für Altes
+        # Videos von Seiten mit Login oder Abo (z. B. sport.sky.de) nicht mehr anzeigen – die Suche läuft weiter
+        for key, bericht in self.daten["berichte"].items():
+            video = (bericht or {}).get("video") or {}
+            if video and not logik.video_erlaubt(video.get("url")):
+                _LOGGER.info("%s: Video %s entfernt (nicht frei abrufbar)", NAME, video.get("url"))
+                bericht.pop("video", None)
+        gesperrt = self._abgelehnt()
+        for key in [k for k, v in auto["videos"].items() if logik.video_schluessel((v or {}).get("url")) in gesperrt]:
+            auto["videos"].pop(key, None)
         if self.daten.get("version") != VERSION:
             auto["vergleiche_ol"] = {}  # direkter Vergleich wird beim nächsten Takt neu geholt
             self.daten["version"] = VERSION
@@ -360,7 +372,7 @@ class BvbKern:
             self._status("youtube", jetzt, "; ".join(fehler))
             return True
         self._status("youtube", jetzt)
-        treffer = logik.highlight_finden(videos, letztes)
+        treffer = logik.highlight_finden(videos, letztes, self._abgelehnt())
         if treffer:
             self.daten["auto"]["videos"][key] = {**treffer, "gefunden": logik.iso(jetzt)}
             vids = self.daten["auto"]["videos"]
@@ -594,7 +606,36 @@ class BvbKern:
             return antwort
         if name == DIENST_EINSTELLUNGEN:
             return self._einstellungen(daten)
+        if name == DIENST_VIDEO_AUSBLENDEN:
+            return self._video_ausblenden(jetzt, daten)
         raise ServiceValidationError(f"Unbekannter Dienst {name}")
+
+    def _abgelehnt(self) -> set[str]:
+        return {a.get("schluessel") for a in self.daten.get("abgelehnte_videos") or [] if a.get("schluessel")}
+
+    def _video_ausblenden(self, jetzt: datetime, daten: dict[str, Any]) -> dict[str, Any]:
+        """Video eines Spiels (Standard: das letzte) nicht mehr anzeigen und nie wieder vorschlagen – die Suche läuft
+        weiter, solange das Spiel nachbereitet wird."""
+        key = logik.text(daten.get("key"), 60)
+        if not key:
+            _, letztes = logik.naechstes_und_letztes(self._spiele_vereint(), jetzt)
+            key = (letztes or {}).get("key") or ""
+        bericht = self.daten["berichte"].get(key) or {}
+        video = bericht.get("video") or self.daten["auto"]["videos"].get(key)
+        if not video or not video.get("url"):
+            raise ServiceValidationError("Zu diesem Spiel wird gerade kein Video angezeigt.")
+        schluessel = logik.video_schluessel(video["url"])
+        liste = [a for a in self.daten.get("abgelehnte_videos") or [] if a.get("schluessel") != schluessel]
+        liste.append({"url": video["url"], "schluessel": schluessel, "key": key, "titel": logik.text(video.get("titel"), 160),
+                      "zeit": logik.iso(jetzt)})
+        self.daten["abgelehnte_videos"] = liste[-MAX_ABGELEHNT:]
+        if bericht.get("video"):
+            bericht.pop("video", None)
+        self.daten["auto"]["videos"].pop(key, None)
+        self._faellig["videos"] = jetzt  # gleich weitersuchen
+        _LOGGER.info("%s: Video %s ausgeblendet", NAME, video["url"])
+        self._fertig()
+        return {"ok": True, "key": key, "ausgeblendet": video["url"]}
 
     def _offene(self, jetzt: datetime, alles: bool) -> dict[str, Any]:
         zustand = self._zustand(jetzt)
@@ -641,6 +682,7 @@ class BvbKern:
                               "video_auto": (letztes.get("video") or {}).get("url")} if letztes else None,
             "staende": self.daten["recherche_stand"], "trikot": r.get("trikot"),
             "youtube_kanaele": self._kanaele(),
+            "abgelehnte_videos": [a.get("url") for a in self.daten.get("abgelehnte_videos") or [] if a.get("url")][-20:],
             "selbst_geholt": "Bundesliga-Spielplan, -Ergebnisse, -Tabelle und -Torschützen (OpenLigaDB), "
                              "Live-Statistik (ESPN), News (Google News, kicker) und Videos der youtube_kanaele holt "
                              "die Integration selbst – nicht recherchieren.",
@@ -696,6 +738,9 @@ class BvbKern:
             gespeichert.append("news_highlights")
         if "spielbericht" in bereinigt:
             b = bereinigt["spielbericht"]
+            if b.get("video") and logik.video_schluessel(b["video"].get("url")) in self._abgelehnt():
+                fehler.append("spielbericht.video: dieses Video wurde in der Karte ausgeblendet – nicht wieder vorschlagen")
+                b["video"] = None
             key = b["key"]
             for s in self._spiele_vereint():
                 if logik._gleiches_spiel(s, b["spiel"]):  # noqa: SLF001

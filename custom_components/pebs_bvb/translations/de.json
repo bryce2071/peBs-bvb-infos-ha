@@ -115,6 +115,16 @@
           "description": "Nur zur Anzeige in der Karte."
         }
       }
+    },
+    "video_ausblenden": {
+      "name": "Video ausblenden",
+      "description": "Das angezeigte Video eines Spiels nicht mehr zeigen und nie wieder vorschlagen (z. B. weil es ein Abo braucht). Die Suche nach einem anderen läuft weiter.",
+      "fields": {
+        "key": {
+          "name": "Spiel",
+          "description": "Schlüssel des Spiels (JJJJ-MM-TT|gegner); leer = letztes Spiel."
+        }
+      }
     }
   }
 }

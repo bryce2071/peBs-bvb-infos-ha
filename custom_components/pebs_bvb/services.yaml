@@ -53,3 +53,9 @@ einstellungen:
       example: "täglich 07:41, 19:41 und 23:41 Uhr"
       selector:
         text:
+video_ausblenden:
+  fields:
+    key:
+      example: "2026-12-12|augsburg"
+      selector:
+        text:

@@ -274,3 +274,46 @@ async def test_sofort_start(hass):
     kern.daten["letzter_tageslauf"] = ha_attrappe.UHR.utcnow().isoformat()
     antwort = await _dienst(hass, "aktualisieren", {"teil": "news", "claude": True})
     assert antwort["claude"]["grund"] == "nichts_offen"
+
+
+@pytest.mark.asyncio
+async def test_video_nur_frei_und_ausblenden(hass):
+    kern = await _einrichten(hass)
+    _uhr(12, 19, 45)
+    spiel = {"anpfiff": "2026-12-12T15:30:00+01:00", "gegner": "FC Augsburg", "wettbewerb": "Bundesliga"}
+    # Seiten mit Login oder Abo werden abgelehnt (z. B. Sky-Highlights nur für Abonnenten)
+    antwort = await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+        "spiel": spiel, "bericht": "x",
+        "video": {"url": "https://sport.sky.de/fussball/artikel/dortmund-zittert/13623058/34828", "quelle": "Sky"}}}})
+    assert any("frei abrufbare" in f for f in antwort["fehler"])
+    assert not kern.daten["berichte"]["2026-12-12|augsburg"].get("video")
+    # Altbestand aus 1.1.0: beim Laden entfernt
+    kern.daten["berichte"]["2026-12-12|augsburg"]["video"] = {"url": "https://sport.sky.de/x/1", "quelle": "Sky"}
+    kern._nach_update()
+    assert not kern.daten["berichte"]["2026-12-12|augsburg"].get("video")
+    # Eigene YouTube-Suche findet ein Video → ausblenden → wird nicht wieder gefunden, Suche bleibt offen
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {
+        "youtube_kanaele": [{"name": "ZDFsport", "id": "UC" + "b" * 22}]}})
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    url = kern.ansicht["letztes"]["video"]["url"]
+    assert "youtube.com" in url
+    antwort = await _dienst(hass, "video_ausblenden", {})
+    assert antwort["ok"] and antwort["ausgeblendet"] == url and not kern.ansicht["letztes"]["video"]
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    assert not kern.ansicht["letztes"]["video"]
+    # Auch die Claude-Aufgabe kann es nicht wieder eintragen; sie bekommt die Liste im Kontext
+    antwort = await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+        "spiel": spiel, "video": {"url": url.replace("www.", ""), "quelle": "ZDF"}}}})
+    assert any("ausgeblendet" in f for f in antwort["fehler"]) and not kern.ansicht["letztes"]["video"]
+    offen = await _dienst(hass, "offene_recherche")
+    nb = next(x for x in offen["aufgaben"] if x["art"] == "nachbereitung")
+    assert "video" in nb["fehlt"] and url in offen["kontext"]["abgelehnte_videos"]
+    # Frei abrufbare Seiten gehen weiter
+    antwort = await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+        "spiel": spiel, "video": {"url": "https://www.zdf.de/sport/bundesliga/dortmund-augsburg-100.html",
+                                  "quelle": "ZDF"}}}})
+    assert not antwort["fehler"] and kern.ansicht["letztes"]["video"]["quelle"] == "ZDF"
+    # Ohne angezeigtes Video meldet der Dienst einen Fehler
+    await _dienst(hass, "video_ausblenden", {})
+    with pytest.raises(ha_attrappe.ServiceValidationError):
+        await _dienst(hass, "video_ausblenden", {})
