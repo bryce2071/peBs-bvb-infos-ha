@@ -784,6 +784,15 @@ class BvbKern:
         else:
             eintrag["einbettbar"] = False  # Videoseiten (zdf.de …) öffnet die Karte als Link
         sch = logik.video_schluessel(url)
+        # Steht das Video schon bei diesem Spiel (z. B. von der Suche gefunden), Titel, Kanal und Datum übernehmen
+        vorher = next((v for v in [*(self.daten.get("clips", {}).get(key) or []),
+                                   (self.daten["berichte"].get(key) or {}).get("video"),
+                                   self.daten["auto"]["videos"].get(key)]
+                       if isinstance(v, dict) and logik.video_schluessel(v.get("url")) == sch), None) or {}
+        for feld in ("titel", "quelle", "datum"):
+            eintrag[feld] = eintrag[feld] or vorher.get(feld) or ""
+        if eintrag["einbettbar"] is None and vorher.get("einbettbar") is not None:
+            eintrag["einbettbar"] = vorher["einbettbar"]
         self.daten["abgelehnte_videos"] = [a for a in self.daten.get("abgelehnte_videos") or []
                                            if a.get("schluessel") != sch]
         # Jedes Video nur an einer Stelle: als Zusammenfassung oder in einer der anderen Rubriken

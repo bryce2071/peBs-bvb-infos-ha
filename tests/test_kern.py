@@ -368,6 +368,9 @@ async def test_videos_je_spiel(hass):
     await _dienst(hass, "video_hinzufuegen", {"url": "https://www.youtube.com/watch?v=DDDDDDDDDDD", "art": "pk_nach"})
     treffer = [c for c in kern.ansicht["letztes"]["clips"] if c["url"].endswith("DDDDDDDDDDD")]
     assert len(treffer) == 1 and treffer[0]["art"] == "pk_nach" and treffer[0]["herkunft"] == "manuell"
+    # (YouTube nennt keinen Titel, weil das Einbetten gesperrt ist – Titel, Kanal und Datum der Suche bleiben)
+    assert treffer[0]["titel"].startswith("„Wir mussten leiden“") and treffer[0]["quelle"] == "Borussia Dortmund"
+    assert treffer[0]["datum"] == "2026-12-12T17:45:00+00:00" and treffer[0]["einbettbar"] is False
     # Die gefundene Zusammenfassung ist eigentlich ein Interview → die Suche schlägt sie nicht wieder als
     # Zusammenfassung vor, die Claude-Aufgabe auch nicht
     await _dienst(hass, "video_hinzufuegen", {"url": "https://youtu.be/BBBBBBBBBBB", "art": "interview"})
