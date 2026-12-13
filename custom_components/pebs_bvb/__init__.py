@@ -39,10 +39,12 @@ from .const import (
     NUR_ANTWORT,
     SIGNAL_NEU,
     SPEICHER_SCHLUESSEL,
+    SPEICHER_SOFORT,
     SPEICHER_VERSION,
     STATIC_URL,
     WS_ABO,
     WS_DATEN,
+    WS_SOFORT,
 )
 from .kern import BvbKern
 
@@ -83,6 +85,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
     websocket_api.async_register_command(hass, ws_daten)
     websocket_api.async_register_command(hass, ws_abonnieren)
+    websocket_api.async_register_command(hass, ws_sofort)
     return True
 
 
@@ -109,6 +112,25 @@ def ws_abonnieren(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command({vol.Required("type"): WS_SOFORT, vol.Optional("token"): str, vol.Optional("url"): str,
+                                  vol.Optional("token_entfernen"): bool})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_sofort(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Sofort-Start einrichten: Token und Adresse der geplanten Claude-Aufgabe. Bewusst kein Dienst – Dienstaufrufe
+    landen im Ereignisverlauf, der Token soll das nicht."""
+    kern = _geladen(hass)
+    if kern is None:
+        connection.send_error(msg["id"], "nicht_geladen", f"{NAME} ist nicht eingerichtet oder noch nicht geladen.")
+        return
+    fehler = await kern.async_sofort_setzen(token=msg.get("token"), url=msg.get("url"),
+                                            token_entfernen=bool(msg.get("token_entfernen")))
+    if fehler:
+        connection.send_error(msg["id"], "ungueltig", fehler)
+        return
+    connection.send_result(msg["id"], kern.ansicht.get("sofort") or {})
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: BvbConfigEntry) -> bool:
     kern = BvbKern(hass, entry)
     await kern.async_laden()
@@ -129,6 +151,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: BvbConfigEntry) -> None
     from homeassistant.helpers.storage import Store  # noqa: PLC0415
 
     await Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL).async_remove()
+    await Store(hass, SPEICHER_VERSION, SPEICHER_SOFORT).async_remove()  # Token und Adresse des Sofort-Starts
 
 
 async def _karte_anmelden(hass: HomeAssistant) -> None:

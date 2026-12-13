@@ -28,8 +28,10 @@ from .const import (
     MAX_TABELLE,
     MAX_TEXT,
     MAX_TORJAEGER,
+    KICKER_NOTEN_STUNDEN,
     MAX_TRANSFERS,
     NACHBEREITUNG_STUNDEN,
+    SOFORT_MAX_STUNDE,
     TAGESRECHERCHE_STUNDEN,
 )
 
@@ -1166,10 +1168,86 @@ def offene_aufgaben(zustand: dict[str, Any], jetzt: datetime) -> list[dict[str, 
         ende = anpfiff + SPIELDAUER if anpfiff else None
         if ende and timedelta(minutes=45) <= jetzt - ende <= timedelta(hours=NACHBEREITUNG_STUNDEN):
             b = (zustand.get("berichte") or {}).get(letztes["key"]) or {}
-            fehlt = [n for n, da in (("noten", b.get("noten")), ("bester_spieler", b.get("bester_spieler")),
+            noten = [n for n in b.get("noten") or [] if isinstance(n, dict)]
+            # Gibt es erst Bewertungen (0–10), sucht die Aufgabe noch einen Tag lang nach den kicker-Noten
+            kicker_da = any(n.get("note") is not None for n in noten)
+            noten_da = bool(noten) and (kicker_da or jetzt - ende > timedelta(hours=KICKER_NOTEN_STUNDEN))
+            # Video: bis zum Ende des Fensters (3 Tage) oder bis eines gefunden ist – bei jedem Lauf
+            fehlt = [n for n, da in (("noten", noten_da), ("bester_spieler", b.get("bester_spieler")),
                                      ("video", b.get("video") or zustand.get("video_gefunden")),
                                      ("bericht", b.get("bericht"))) if not da]
-            if fehlt and not (fehlt == ["video"] and jetzt - ende > timedelta(hours=24)):
+            if fehlt:
                 aufgaben.append({"art": "nachbereitung", "key": letztes["key"], "fehlt": fehlt,
+                                 "suche_bis": iso(ende + timedelta(hours=NACHBEREITUNG_STUNDEN)),
                                  "grund": f"Spiel gegen {letztes.get('gegner')} nachbereiten: {', '.join(fehlt)}"})
     return aufgaben
+
+
+def nachbereitung_bis(spiel: dict[str, Any] | None) -> str | None:
+    """Bis wann nach einem Spiel Video, Noten und Bericht gesucht werden (Abpfiff grob + 3 Tage)."""
+    anpfiff = zeit((spiel or {}).get("anpfiff"))
+    return iso(anpfiff + SPIELDAUER + timedelta(hours=NACHBEREITUNG_STUNDEN)) if anpfiff else None
+
+
+# ---------------------------------------------------------------- Sofort-Start der geplanten Claude-Aufgabe
+
+_ROUTINE_URL = re.compile(
+    r"^(?:https://api\.anthropic\.com/v1/claude_code/routines/)?(trig_[A-Za-z0-9]{8,64})(?:/fire)?/?$")
+_ROUTINE_IN_ADRESSE = re.compile(r"(trig_[A-Za-z0-9]{8,64})")
+
+
+def token_sauber(wert: Any) -> str | None:
+    """Gültig aussehender Token der Routine-Schnittstelle (sk-ant-…) oder None."""
+    t = str(wert or "").strip()
+    return t if re.fullmatch(r"sk-ant-[A-Za-z0-9_\-]{20,400}", t) else None
+
+
+def routine_url(wert: Any) -> str | None:
+    """Startadresse der geplanten Aufgabe aus der ganzen Adresse oder nur der Kennung trig_… – oder None."""
+    m = _ROUTINE_URL.match(str(wert or "").strip())
+    return f"https://api.anthropic.com/v1/claude_code/routines/{m.group(1)}/fire" if m else None
+
+
+def routine_eingabe(wert: Any) -> str | None:
+    """Adresse aus der Eingabe: Startadresse, nur ``trig_…`` oder eine kopierte Seite wie
+    ``https://claude.ai/code/routines/trig_…``. Leer → "", ungültig → None."""
+    s = str(wert or "").strip()
+    if not s:
+        return ""
+    url = routine_url(s)
+    if url:
+        return url
+    if s.startswith("https://"):
+        treffer = _ROUTINE_IN_ADRESSE.search(s)
+        if treffer:
+            return routine_url(treffer.group(1))
+    return None
+
+
+def starts_stunde(starts: Any, jetzt: datetime) -> list[str]:
+    """Sofort-Starts der letzten Stunde (ISO-Zeiten), älteste zuerst."""
+    aus = []
+    for st in starts or []:
+        z = zeit(st)
+        if z and timedelta(0) <= jetzt - z < timedelta(hours=1):
+            aus.append(iso(z))
+    return sorted(aus)[-SOFORT_MAX_STUNDE * 2:]
+
+
+def sofort_fehlertext(antwort: dict[str, Any]) -> str:
+    """Verständlicher Text zu einer abgelehnten Startanfrage."""
+    st = int(antwort.get("status") or 0)
+    msg = text(antwort.get("meldung"), 160)
+    if st == 401:
+        return "Der Token wurde abgelehnt (ungültig oder inzwischen neu erzeugt) – bitte in den Einstellungen neu eintragen."
+    if st == 403:
+        return "Kein Zugriff auf die geplante Aufgabe (Abo oder „Claude Code im Web“ prüfen)."
+    if st == 404:
+        return "Die geplante Aufgabe wurde nicht gefunden – Adresse in den Einstellungen prüfen."
+    if st == 429:
+        return "Zu viele Starts in kurzer Zeit – die Recherche kommt beim nächsten planmäßigen Lauf dran."
+    if st == 400:
+        return "Start abgelehnt" + (f" ({msg})" if msg else "") + " – ist die geplante Aufgabe pausiert?"
+    if st >= 500:
+        return f"Claude ist gerade nicht erreichbar (HTTP {st}) – die Recherche kommt beim nächsten Lauf dran."
+    return "Start fehlgeschlagen" + (f": {msg}" if msg else "") + " – die Recherche kommt beim nächsten Lauf dran."

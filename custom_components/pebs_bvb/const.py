@@ -4,9 +4,10 @@ from __future__ import annotations
 
 DOMAIN = "pebs_bvb"
 NAME = "peBs BVB-Infos"
-VERSION = "1.0.3"
+VERSION = "1.1.0"
 
 SPEICHER_SCHLUESSEL = "pebs_bvb.daten"
+SPEICHER_SOFORT = "pebs_bvb.sofort"  # Token und Adresse der geplanten Aufgabe – getrennt von den Daten
 SPEICHER_VERSION = 1
 
 STATIC_URL = "/pebs_bvb_dateien"
@@ -16,6 +17,7 @@ KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
 SIGNAL_NEU = f"{DOMAIN}_neu"
 WS_DATEN = f"{DOMAIN}/daten"
 WS_ABO = f"{DOMAIN}/abonnieren"
+WS_SOFORT = f"{DOMAIN}/sofort"  # Sofort-Start einrichten (nur Admins, Token nie über Dienste)
 
 # Dienste
 DIENST_ANWEISUNG = "anweisung"
@@ -48,6 +50,13 @@ ESPN_LIGEN = {
 }
 YOUTUBE_RSS = "https://www.youtube.com/feeds/videos.xml?channel_id={kanal}"
 
+# Routine-Schnittstelle von Claude: geplante Aufgabe sofort starten (Knopf „Aktualisieren“)
+ROUTINE_BETA = "experimental-cc-routine-2026-04-01"
+ANTHROPIC_VERSION = "2023-06-01"
+ROUTINEN_SEITE = "https://claude.ai/code/routines"
+SOFORT_ABSTAND_MIN = 10  # so lange nach einem Sofort-Start kein weiterer (ein Lauf dauert einige Minuten)
+SOFORT_MAX_STUNDE = 6  # eigene Bremse (die Schnittstelle erlaubt mehr)
+
 NEWS_QUELLEN = [
     {"id": "bvb", "name": "BVB (offiziell)", "offiziell": True,
      "url": "https://news.google.com/rss/search?q=site%3Abvb.de%20when%3A30d&hl=de&gl=DE&ceid=DE%3Ade"},
@@ -69,9 +78,10 @@ ABSTAND_VIDEO = 10 * 60
 ABSTAND_FEHLER = 10 * 60
 LIVE_VORLAUF_MIN = 30  # so lange vor dem Anpfiff beginnt die Live-Abfrage
 LIVE_DAUER_MIN = 200  # so lange nach dem Anpfiff (Verlängerung, Elfmeterschießen) höchstens
-VIDEO_SUCHE_STUNDEN = 48
+VIDEO_SUCHE_STUNDEN = 72  # so lange nach dem Anpfiff sucht die Integration selbst in den YouTube-Kanälen
 TAGESRECHERCHE_STUNDEN = 20
-NACHBEREITUNG_STUNDEN = 48
+NACHBEREITUNG_STUNDEN = 72  # so lange nach dem Abpfiff sucht die Claude-Aufgabe Video, Noten und Bericht
+KICKER_NOTEN_STUNDEN = 24  # gibt es erst Bewertungen, wird so lange weiter nach den kicker-Noten gesucht
 
 # Abos: Was zählt als „kann ich sehen“?
 ABOS = {

@@ -653,6 +653,7 @@ def installieren() -> None:
     _modul("homeassistant.components.frontend", add_extra_js_url=add_extra_js_url,
            remove_extra_js_url=remove_extra_js_url)
     _modul("homeassistant.components.websocket_api", websocket_command=_ws_befehl, async_response=lambda f: f,
+           require_admin=lambda f: f,
            async_register_command=lambda hass, befehl: hass.ws_befehle.append(befehl), ActiveConnection=object,
            ERR_UNAUTHORIZED="unauthorized", event_message=lambda kennung, daten: {"id": kennung, "event": daten})
     _modul("homeassistant.components.http", StaticPathConfig=StaticPathConfig, HomeAssistantView=HomeAssistantView)

@@ -90,11 +90,15 @@
     },
     "aktualisieren": {
       "name": "Aktualisieren",
-      "description": "Spielplan, Tabelle, News, Live-Daten und Videos sofort neu abrufen.",
+      "description": "Spielplan, Tabelle, News, Live-Daten und Videos sofort neu abrufen – auf Wunsch auch die Claude-Aufgabe starten.",
       "fields": {
         "teil": {
           "name": "Teil",
           "description": "Nur diesen Teil abrufen."
+        },
+        "claude": {
+          "name": "Claude-Aufgabe starten",
+          "description": "Zusätzlich die geplante Claude-Aufgabe sofort starten, wenn etwas offen ist (z. B. Video oder Noten zum letzten Spiel). Braucht den Sofort-Start in den Einstellungen der Karte."
         }
       }
     },

@@ -90,11 +90,15 @@
     },
     "aktualisieren": {
       "name": "Refresh",
-      "description": "Fetch fixtures, table, news, live data and videos now.",
+      "description": "Fetch fixtures, table, news, live data and videos now – optionally start the Claude task too.",
       "fields": {
         "teil": {
           "name": "Part",
           "description": "Fetch only this part."
+        },
+        "claude": {
+          "name": "Start Claude task",
+          "description": "Also start the scheduled Claude task right away if something is open (e.g. video or ratings for the last match). Needs the instant start set up in the card settings."
         }
       }
     },

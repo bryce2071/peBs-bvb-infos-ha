@@ -204,3 +204,73 @@ async def test_live_und_video(hass):
     ziel = Path(__file__).parent / "beispiele" / "ansicht.json"
     ziel.parent.mkdir(exist_ok=True)
     ziel.write_text(json.dumps(kern.ansicht, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+class Verbindung:
+    """Websocket-Verbindung der Karte (nur, was ws_sofort braucht)."""
+
+    def __init__(self) -> None:
+        self.ergebnisse: list[Any] = []
+        self.fehler: list[tuple[str, str]] = []
+
+    def send_result(self, kennung: int, daten: Any = None) -> None:
+        self.ergebnisse.append(daten)
+
+    def send_error(self, kennung: int, code: str, text: str) -> None:
+        self.fehler.append((code, text))
+
+
+@pytest.mark.asyncio
+async def test_sofort_start(hass):
+    kern = await _einrichten(hass)
+    ws_sofort = next(b for b in hass.ws_befehle if b.__name__ == "ws_sofort")
+    trig = "trig_01AbCdEfGhIjKlMnOpQrSt"
+    token = "sk-ant-oat01-" + "x" * 60
+    # Ohne Einrichtung: Aktualisieren läuft, die Claude-Aufgabe wird nicht gestartet
+    antwort = await _dienst(hass, "aktualisieren", {"teil": "news", "claude": True})
+    assert antwort["claude"]["grund"] == "aus" and not kern.ansicht["sofort"]["aktiv"]
+    # Falscher Token → Fehler, nichts gespeichert
+    v = Verbindung()
+    await ws_sofort(hass, v, {"id": 1, "type": "pebs_bvb/sofort", "token": "geheim"})
+    assert v.fehler and v.fehler[0][0] == "ungueltig" and "sk-ant-" in v.fehler[0][1]
+    # Adresse als kopierte Seite und Token → aktiv; der Token steht nie in der Ansicht
+    await ws_sofort(hass, v, {"id": 2, "type": "pebs_bvb/sofort", "token": token,
+                              "url": f"https://claude.ai/code/routines/{trig}"})
+    so = v.ergebnisse[-1]
+    assert so["aktiv"] and so["token"] is True and so["url"].endswith(f"/{trig}/fire") and so["gesetzt"]
+    assert token not in json.dumps(kern.ansicht) and token not in json.dumps(hass.speicher["pebs_bvb.daten"])
+    assert hass.speicher["pebs_bvb.sofort"]["token"] == token
+    # Nach dem Spiel ist die Nachbereitung offen → Knopf startet die Aufgabe
+    _uhr(12, 19, 45)
+    ha_attrappe.SITZUNG.aufrufe.clear()
+    antwort = await _dienst(hass, "aktualisieren", {"teil": "news", "claude": True})
+    assert antwort["claude"]["gestartet"] and "nachbereitung" in antwort["claude"]["aufgaben"]
+    aufruf = ha_attrappe.SITZUNG.aufrufe[-1]
+    assert aufruf["url"] == f"https://api.anthropic.com/v1/claude_code/routines/{trig}/fire"
+    assert aufruf["headers"]["Authorization"] == f"Bearer {token}"
+    assert aufruf["headers"]["anthropic-beta"] == "experimental-cc-routine-2026-04-01"
+    assert json.loads(aufruf["data"])["text"].startswith("pebs-bvb-sofort")
+    so = kern.ansicht["sofort"]
+    assert so["letzter_start"] and so["session_url"] == "https://claude.ai/code/s1" and so["starts_stunde"] == 1
+    # Gleich noch einmal: läuft schon – kein zweiter Start
+    antwort = await _dienst(hass, "aktualisieren", {"teil": "news", "claude": True})
+    assert antwort["claude"]["grund"] == "laeuft" and len(ha_attrappe.SITZUNG.aufrufe) == 1
+    # Ohne claude-Feld (z. B. Automation) startet nichts
+    antwort = await _dienst(hass, "aktualisieren", {"teil": "news"})
+    assert "claude" not in antwort
+    # Abgelehnter Token → verständlicher Fehler in der Ansicht
+    _uhr(12, 20, 15)
+    ha_attrappe.SITZUNG.antworten.append((401, '{"error": {"message": "invalid token"}}'))
+    antwort = await _dienst(hass, "aktualisieren", {"teil": "news", "claude": True})
+    assert antwort["claude"]["grund"] == "fehler" and "Token" in kern.ansicht["sofort"]["fehler"]
+    # Neuer Token löscht den Fehler; Token entfernen schaltet den Sofort-Start aus
+    await ws_sofort(hass, v, {"id": 3, "type": "pebs_bvb/sofort", "token": "sk-ant-oat01-" + "y" * 60})
+    assert kern.ansicht["sofort"]["fehler"] == ""
+    await ws_sofort(hass, v, {"id": 4, "type": "pebs_bvb/sofort", "token_entfernen": True})
+    assert not kern.ansicht["sofort"]["aktiv"] and kern.ansicht["sofort"]["url"]
+    # Nichts offen (alles nachbereitet, Tageslauf erledigt) → kein Start
+    await ws_sofort(hass, v, {"id": 5, "type": "pebs_bvb/sofort", "token": token})
+    _uhr(16, 12, 0)
+    kern.daten["letzter_tageslauf"] = ha_attrappe.UHR.utcnow().isoformat()
+    antwort = await _dienst(hass, "aktualisieren", {"teil": "news", "claude": True})
+    assert antwort["claude"]["grund"] == "nichts_offen"

@@ -24,7 +24,10 @@ with injuries, transfers and news. German user interface.*
   LIVE-Streifen auf allen Reitern.
 - **Letztes Spiel:** Ergebnis, Torschützen, Statistik, Aufstellung, **kicker-Noten und Bewertungen** aller
   BVB-Spieler, bester Spieler, Spielbericht und das **offizielle, kostenlose Video** (DAZN, Sky, Sportschau, ZDF,
-  Prime Video, Bundesliga, BVB – nie Uploads von Privatleuten) direkt in der Karte.
+  Prime Video, Bundesliga, BVB – nie Uploads von Privatleuten) direkt in der Karte. Gesucht wird **bis 3 Tage nach dem
+  Spiel** oder bis alles da ist; **„Jetzt suchen“** startet die Suche sofort.
+- **Sofort-Start:** „Aktualisieren“ ruft die eigenen Quellen ab und startet zusätzlich die geplante Claude-Aufgabe,
+  wenn etwas offen ist (einmal einen API-Token der Aufgabe in der Karte eintragen).
 - **Trikot oben rechts:** das aktuelle Heimtrikot mit **Name und Rückennummer des besten BVB-Spielers** im letzten
   Spiel (das Bild wird nur von der offiziellen Seite geladen, nicht kopiert).
 - **Spielplan** aller Wettbewerbe mit „sehbar?“ je Spiel, **Tabellen** (Bundesliga mit Zonen, Champions-League-
@@ -45,8 +48,8 @@ with injuries, transfers and news. German user interface.*
 | OpenLigaDB (frei, ohne Anmeldung) | Bundesliga-Spielplan, Ergebnisse, Tabelle, Torschützen, Vergleich | 30 min, am Spieltag 5 min |
 | ESPN (frei) | Live-Stand, Ereignisse, Statistik, Aufstellung | während des Spiels jede Minute |
 | Google News, kicker (RSS) | News | 30 min |
-| YouTube (RSS der offiziellen Kanäle) | Video-Zusammenfassung | nach dem Spiel alle 10 min, bis gefunden |
-| Claude-Aufgabe (geplant) | Sender und Sendebeginn, CL/Pokal/Testspiele, Kader mit Gesundheit, Transfers, Noten, bester Spieler, CL-Tabelle, Scorer, Trikot | dreimal täglich; ohne offene Aufgabe endet der Lauf sofort |
+| YouTube (RSS der offiziellen Kanäle) | Video-Zusammenfassung | nach dem Spiel alle 10 min, bis gefunden (höchstens 3 Tage) |
+| Claude-Aufgabe (geplant) | Sender und Sendebeginn, CL/Pokal/Testspiele, Kader mit Gesundheit, Transfers, Noten, bester Spieler, Video, CL-Tabelle, Scorer, Trikot | z. B. alle 2 Stunden; tägliche Recherche einmal am Tag, Nachbereitung bis 3 Tage nach dem Spiel; ohne offene Aufgabe endet der Lauf sofort; zusätzlich per „Aktualisieren“ |
 
 Solange die Recherche einen Sender noch nicht bestätigt hat, schätzt die Integration nach den deutschen TV-Rechten
 (Bundesliga 2025–2029, Champions League bis 2026/27, DFB-Pokal) und schreibt „vermutlich“ dazu.
@@ -65,10 +68,14 @@ type: custom:pebs-bvb-karte
 ```
 
 4. In der Karte unter **Einstellungen** deine Abos wählen (Standard: Free-TV und Prime Video).
-5. **Claude-Aufgabe** anlegen (z. B. täglich 07:41, 19:41 und 23:41 Uhr) mit dem kurzen Text aus
+5. **Claude-Aufgabe** anlegen (z. B. alle 2 Stunden von 07:41 bis 23:41 Uhr) mit dem kurzen Text aus
    `custom_components/pebs_bvb/anweisung/aufgabe.md` (steht auch in der Karte unter Einstellungen). Die ausführliche
    Arbeitsanweisung holt sich die Aufgabe bei jedem Lauf von der Integration (`pebs_bvb.anweisung`) – nach Updates
    muss nichts neu eingefügt werden.
+6. Optional **Sofort-Start**: auf claude.ai/code/routines die Aufgabe bearbeiten → bei „Trigger“ auf + → API →
+   Token erzeugen; Token und Adresse in der Karte unter Einstellungen → „Sofort-Start der Claude-Aufgabe“ eintragen.
+   Der Token geht nur über die Websocket-Verbindung (`pebs_bvb/sofort`, nur Admins) an Home Assistant, wird getrennt
+   von den Daten gespeichert und nie angezeigt.
 
 ## Dienste
 
@@ -77,7 +84,7 @@ type: custom:pebs-bvb-karte
 | `pebs_bvb.anweisung` | Für die Claude-Aufgabe: ausführliche Arbeitsanweisung dieser Version |
 | `pebs_bvb.offene_recherche` | Für die Claude-Aufgabe: was jetzt zu recherchieren ist (tag, tv, nachbereitung) mit Kontext; `alles: true` erzwingt alles |
 | `pebs_bvb.recherche_speichern` | Für die Claude-Aufgabe: Recherche speichern (`daten`: spiele, vergleich, kader, transfers, tabellen, torjaeger, spielbericht, trikot, youtube_kanaele, news_highlights); antwortet mit gespeicherten Teilen und Fehlern |
-| `pebs_bvb.aktualisieren` | OpenLigaDB, ESPN, News und Videos sofort abrufen (`teil`) |
+| `pebs_bvb.aktualisieren` | OpenLigaDB, ESPN, News und Videos sofort abrufen (`teil`); mit `claude: true` zusätzlich die Claude-Aufgabe starten, wenn etwas offen ist (braucht den Sofort-Start) |
 | `pebs_bvb.einstellungen` | Abos (`free_tv`, `prime`, `sky`, `dazn`, `magenta`, `rtlplus`) und Anzeige des Zeitplans |
 
 ## Sensoren

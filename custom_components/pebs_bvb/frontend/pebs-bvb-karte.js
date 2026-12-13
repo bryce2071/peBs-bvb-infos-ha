@@ -10,7 +10,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.0.3";
+const VERSION = "1.1.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -2048,8 +2048,31 @@ class PebsBvbKarte extends HTMLElement {
     return `<div class="kopf"><div class="kopf-links"><div class="titel"><ha-icon icon="mdi:soccer"></ha-icon><span>${esc(titel)}</span></div>
       <div class="unter">${unter}</div>
       <div class="knoepfe"><a class="knopf flach klein" href="${esc(webseite)}" target="_blank" rel="noopener" title="Offizielle Website von Borussia Dortmund"><ha-icon icon="mdi:open-in-new"></ha-icon><span>bvb.de</span></a>
-      <button type="button" class="knopf flach klein" data-pebs-ak data-aktion="aktualisieren" title="Spielplan, Tabelle, Live-Daten, News und Videos jetzt abrufen"><ha-icon class="pebs-ak-ikon" icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button></div></div>
+      <button type="button" class="knopf flach klein" data-pebs-ak data-aktion="aktualisieren" title="Spielplan, Tabelle, Live-Daten, News und Videos jetzt abrufen – und die Claude-Recherche sofort starten, wenn etwas offen ist (z. B. Video oder Noten)"><ha-icon class="pebs-ak-ikon" icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button></div>
+      ${this._claudeZeile()}</div>
       ${this._trikot()}</div>`;
+  }
+
+  /* Rückmeldung zum Sofort-Start der Claude-Aufgabe unter den Knöpfen: Ergebnis des letzten Drucks (90 s), sonst
+     „gestartet vor …“ (20 Min.) oder ein Fehler der letzten Stunden */
+  _claudeZeile() {
+    const so = (this._d && this._d.sofort) || {};
+    const sitzung = (u) => (linkOk(u) ? ` <a href="${esc(u)}" target="_blank" rel="noopener">Sitzung ansehen ↗</a>` : "");
+    const m = this._claudeMeldung;
+    if (m && Date.now() - m.zeit < 90000) {
+      const icon = { gestartet: "mdi:robot-outline", laeuft: "mdi:robot-outline", fehler: "mdi:alert-circle-outline" }[m.grund] || "mdi:information-outline";
+      const einrichten = m.grund === "aus" ? ` <button type="button" class="textknopf" data-aktion="tab" data-tab="einstellungen">Einrichten</button>` : "";
+      return `<div class="claude-zeile${m.grund === "fehler" ? " fehler" : ""}"><ha-icon icon="${icon}"></ha-icon><span>${esc(m.text)}${sitzung(m.link)}${einrichten}</span></div>`;
+    }
+    const start = so.letzter_start ? Date.parse(so.letzter_start) : NaN;
+    if (!isNaN(start) && Date.now() - start < 20 * 60000) {
+      return `<div class="claude-zeile"><ha-icon icon="mdi:robot-outline"></ha-icon><span>Claude-Recherche ${esc(this._uhr.vor(so.letzter_start))} gestartet – die Ergebnisse erscheinen von selbst.${sitzung(so.session_url)}</span></div>`;
+    }
+    const fehlerZeit = so.fehler_stand ? Date.parse(so.fehler_stand) : NaN;
+    if (so.fehler && !isNaN(fehlerZeit) && Date.now() - fehlerZeit < 6 * 3600000) {
+      return `<div class="claude-zeile fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>Sofort-Start: ${esc(so.fehler)}</span></div>`;
+    }
+    return "";
   }
 
   _trikot() {
@@ -2262,7 +2285,7 @@ class PebsBvbKarte extends HTMLElement {
     const kopf = `<div class="karte-spiel"><div class="wettbewerb"><ha-icon icon="mdi:trophy-outline"></ha-icon>${esc(l.wettbewerb)}${l.runde ? ` · ${esc(l.runde)}` : ""} · ${esc(this._uhr.lang(l.anpfiff))}</div>${this._paarung(l, true)}${halb ? `<div class="halbzeit">Halbzeit ${esc(halb)}</div>` : ""}${this._ort(l)}${toreHtml}</div>`;
     const teile = [["kopf", kopf], ["video", this._video(l)]];
     if (l.bester) teile.push(["bester", `<div class="hinweis-box gut"><ha-icon icon="mdi:star-circle"></ha-icon><div><b>Bester BVB-Spieler: ${l.bester.nr !== null && l.bester.nr !== undefined ? `#${esc(l.bester.nr)} ` : ""}${esc(l.bester.name)}</b>${l.bester.grund ? `<br><small>${esc(l.bester.grund)}</small>` : ""}</div></div>`]);
-    teile.push(["noten", this._noten(b)]);
+    teile.push(["noten", this._noten(b, l)]);
     const stat = ((l.live || {}).statistik || []).length ? l.live.statistik : b.statistik || [];
     if (stat.length) teile.push(["statistik", `<h4><ha-icon icon="mdi:chart-bar"></ha-icon>Statistik</h4>${this._statistik(stat, l)}${this._stand(null, (l.live || {}).statistik?.length ? "ESPN" : "Claude-Recherche")}`]);
     if ((l.live || {}).aufstellung?.length) teile.push(["aufstellung", `<h4><ha-icon icon="mdi:account-group"></ha-icon>Aufstellung</h4>${this._aufstellung(l.live.aufstellung)}`]);
@@ -2273,10 +2296,30 @@ class PebsBvbKarte extends HTMLElement {
     return teile;
   }
 
+  /* Nach dem Spiel wird bis „suche_bis“ (Abpfiff + 3 Tage) nach Video, Noten und Bericht gesucht */
+  _sucheLaeuft(l) {
+    const bis = l && l.suche_bis ? Date.parse(l.suche_bis) : NaN;
+    return !isNaN(bis) && Date.now() < bis;
+  }
+
+  _sucheBis(l) {
+    return l && l.suche_bis ? `${this._uhr.relativTag(l.suche_bis)} ${this._uhr.uhrzeit(l.suche_bis)} Uhr` : "";
+  }
+
+  _jetztSuchen() {
+    return `<div class="knoepfe mitte"><button type="button" class="knopf flach klein" data-pebs-ak data-aktion="aktualisieren" data-ort="letztes" title="Eigene Quellen jetzt abrufen und die Claude-Recherche sofort starten, wenn noch etwas offen ist"><ha-icon class="pebs-ak-ikon" icon="mdi:refresh"></ha-icon><span>Jetzt suchen</span></button></div>`;
+  }
+
   _video(l) {
     const v = l.video;
     if (!v || !linkOk(v.url)) {
-      return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4>${this._leer("mdi:movie-search-outline", "Noch kein offizielles, kostenloses Video zu diesem Spiel. Es wird automatisch gesucht (DAZN, Sky, Sportschau …), sobald es erscheint.")}`;
+      if (!this._sucheLaeuft(l)) {
+        return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4>${this._leer("mdi:movie-off-outline", "Kein offizielles, kostenloses Video zu diesem Spiel gefunden (gesucht bis 3 Tage nach dem Spiel).")}`;
+      }
+      const kanaele = ((this._d && this._d.youtube_kanaele) || []).map((k) => k.name).filter(Boolean).join(", ");
+      const wege = [kanaele ? `alle 10 Minuten in den offiziellen YouTube-Kanälen (${esc(kanaele)})` : "",
+        "bei jedem Lauf der Claude-Aufgabe auf sportschau.de, zdf.de, sport.sky.de und YouTube"].filter(Boolean).join(" und ");
+      return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4>${this._leer("mdi:movie-search-outline", `Noch kein offizielles, kostenloses Video zu diesem Spiel. Gesucht wird bis ${esc(this._sucheBis(l))}: ${wege}.`)}${this._jetztSuchen()}`;
     }
     const id = youtubeId(v.url);
     const titel = `<div class="video-titel"><b>${esc(v.titel || "Zusammenfassung")}</b><br><small>${esc(v.quelle || "")}${v.datum ? ` · ${esc(this._uhr.vor(v.datum))}` : ""} · <a href="${esc(v.url)}" target="_blank" rel="noopener">öffnen ↗</a></small></div>`;
@@ -2286,9 +2329,13 @@ class PebsBvbKarte extends HTMLElement {
     return `<h4><ha-icon icon="mdi:movie-open-outline"></ha-icon>Zusammenfassung</h4><a class="video-link" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
   }
 
-  _noten(b) {
+  _noten(b, l) {
     const noten = (b.noten || []).slice();
-    if (!noten.length) return `<h4><ha-icon icon="mdi:star-half-full"></ha-icon>Noten und Bewertungen</h4>${this._leer("mdi:timer-sand", "Noch keine Noten – die Claude-Aufgabe holt sie nach dem Spiel (kicker-Noten erscheinen meist 1–2 Stunden nach Abpfiff).")}`;
+    if (!noten.length) {
+      const sucht = this._sucheLaeuft(l);
+      const text = sucht ? "Noch keine Noten – die Claude-Aufgabe holt sie nach dem Spiel (kicker-Noten erscheinen meist 1–2 Stunden nach Abpfiff)." : "Keine Noten gefunden.";
+      return `<h4><ha-icon icon="mdi:star-half-full"></ha-icon>Noten und Bewertungen</h4>${this._leer("mdi:timer-sand", text)}${sucht ? this._jetztSuchen() : ""}`;
+    }
     noten.sort((a, b2) => (a.note ?? 9) - (b2.note ?? 9) || (b2.bewertung ?? 0) - (a.bewertung ?? 0));
     const notenKlasse = (n) => (n === null || n === undefined ? "" : n <= 2 ? "gut" : n <= 3.5 ? "mittel" : "schlecht");
     const bewKlasse = (n) => (n === null || n === undefined ? "" : n >= 7.5 ? "gut" : n >= 6.5 ? "mittel" : "schlecht");
@@ -2300,7 +2347,9 @@ class PebsBvbKarte extends HTMLElement {
     return this._erkl("So funktioniert „Letztes Spiel“", `
       <p><b>Ergebnis und Tore</b> kommen sofort nach Abpfiff (Bundesliga: OpenLigaDB, sonst ESPN), die <b>Statistik</b> (Ballbesitz, Schüsse, Ecken …) und die <b>Aufstellung</b> von ESPN.</p>
       <p><b>Noten und Bewertungen:</b> Nach dem Spiel holt die Claude-Aufgabe die kicker-Noten (1 = sehr gut, 6 = ungenügend; grün bis 2,0) und eine Bewertung von 0 bis 10 (z. B. FotMob; grün ab 7,5). Der <b>beste BVB-Spieler</b> erscheint mit Name und Rückennummer oben rechts auf dem Trikot.</p>
-      <p><b>Video:</b> Sobald ein offizieller, kostenloser Sender (DAZN, Sky, Sportschau, ZDF, Prime Video, Bundesliga oder der BVB selbst) eine Zusammenfassung veröffentlicht, wird sie hier eingebettet – nie Videos von Privatleuten. Die Integration schaut nach dem Spiel alle 10 Minuten in die YouTube-Kanäle dieser Sender; die Claude-Aufgabe sucht zusätzlich auf sportschau.de und zdf.de.</p>`);
+      <p><b>Video:</b> Sobald ein offizieller, kostenloser Sender (DAZN, Sky, Sportschau, ZDF, Prime Video, Bundesliga oder der BVB selbst) eine Zusammenfassung veröffentlicht, erscheint sie hier – YouTube-Videos direkt eingebettet, andere (z. B. sport.sky.de) als Link. Nie Videos von Privatleuten.</p>
+      <p><b>Wie lange gesucht wird:</b> bis 3 Tage nach dem Spiel oder bis alles da ist. Die Integration schaut alle 10 Minuten in die offiziellen YouTube-Kanäle; die Claude-Aufgabe sucht bei jedem Lauf (laut Zeitplan in den Einstellungen) Video, Noten, besten Spieler und Spielbericht – zusätzlich auf sportschau.de, zdf.de und sport.sky.de. Gibt es zuerst nur Bewertungen, sucht sie noch einen Tag lang nach den kicker-Noten.</p>
+      <p><b>Jetzt suchen</b> (oder „Aktualisieren“ oben): ruft die eigenen Quellen sofort ab und startet die Claude-Aufgabe gleich, wenn noch etwas offen ist – sofern der <b>Sofort-Start</b> in den Einstellungen eingerichtet ist. Unter den Knöpfen oben steht, ob gestartet wurde; die Ergebnisse erscheinen nach ein paar Minuten von selbst. Ist nichts mehr offen, wird nichts gestartet.</p>`);
   }
 
   // ------------------------------------------------------------ Spielplan
@@ -2511,8 +2560,22 @@ class PebsBvbKarte extends HTMLElement {
       <div class="hinweis-box"><ha-icon icon="mdi:calendar-sync"></ha-icon><div>${e.claude_plan ? `Läuft ${esc(e.claude_plan)}.` : "Zeitplan unbekannt."} Letzte tägliche Recherche: <b>${r.letzter_tageslauf ? esc(this._uhr.vor(r.letzter_tageslauf)) : "noch nie"}</b>.${offen ? `<br>Beim nächsten Lauf offen:<ul>${offen}</ul>` : "<br>Gerade ist nichts offen – Läufe ohne Aufgabe enden sofort."}</div></div>
       ${laeufe ? `<div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Wann</th><th>Aufgabe</th><th>Gespeichert</th></tr></thead><tbody>${laeufe}</tbody></table></div>` : ""}
       <details class="erkl"><summary><ha-icon icon="mdi:text-box-outline"></ha-icon><span>Kurzer Text für die geplante Claude-Aufgabe</span></summary><div class="erkl-text"><p>Diesen Text braucht die Aufgabe nur einmal – die ausführliche Arbeitsanweisung kommt mit jedem Update der Integration (Dienst pebs_bvb.anweisung).</p><pre class="vorlage">${esc(r.aufgabe_text || "")}</pre><button type="button" class="knopf flach klein" data-aktion="kopieren-aufgabe"><ha-icon icon="mdi:content-copy"></ha-icon><span>Kopieren</span></button></div></details>`;
+    const so = d.sofort || {};
+    const ein = this._sofortEingabe || {};
+    const startInfo = so.letzter_start ? `<br><small>Letzter Sofort-Start ${esc(this._uhr.vor(so.letzter_start))}${(so.letzte_aufgaben || []).length ? ` (${esc(so.letzte_aufgaben.join(", "))})` : ""}${linkOk(so.session_url) ? ` · <a href="${esc(so.session_url)}" target="_blank" rel="noopener">Sitzung ansehen ↗</a>` : ""}</small>` : "";
+    const sofortStand = so.aktiv
+      ? `<div class="hinweis-box gut"><ha-icon icon="mdi:flash"></ha-icon><div><b>An</b> – „Aktualisieren“ und „Jetzt suchen“ starten die Claude-Aufgabe sofort, wenn etwas offen ist.${so.gesetzt ? `<br><small>Token gespeichert ${esc(this._uhr.vor(so.gesetzt))}</small>` : ""}${startInfo}</div></div>`
+      : `<div class="hinweis-box"><ha-icon icon="mdi:flash-off"></ha-icon><div><b>Aus</b> – ${so.token ? "Token gespeichert, es fehlt noch die Adresse der geplanten Aufgabe." : so.url ? "Adresse gespeichert, es fehlt noch der Token." : "„Aktualisieren“ ruft nur die eigenen Quellen ab; die Recherche läuft nach Zeitplan."}</div></div>`;
+    const sofortFehler = so.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div>${esc(so.fehler)}${so.fehler_stand ? `<br><small>${esc(this._uhr.vor(so.fehler_stand))}</small>` : ""}</div></div>` : "";
+    const sofort = `<h4><ha-icon icon="mdi:flash-outline"></ha-icon>Sofort-Start der Claude-Aufgabe</h4>${sofortStand}${sofortFehler}
+      <label class="feld"><span>API-Token der geplanten Aufgabe</span><input type="password" data-feld="sofort-token" value="${esc(ein.token || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${so.token ? "gespeichert – zum Ersetzen neuen Token einfügen" : "sk-ant-oat01-…"}">
+        <small>Erzeugen auf <a href="${esc(so.routinen_seite || "https://claude.ai/code/routines")}" target="_blank" rel="noopener">claude.ai/code/routines</a> → „peBs BVB-Infos – Recherche“ → Bearbeiten → bei „Trigger“ auf + → API → Token erzeugen. Er wird dort nur einmal angezeigt und bleibt nur hier in Home Assistant gespeichert.</small></label>
+      <label class="feld"><span>Adresse der geplanten Aufgabe</span><input type="text" data-feld="sofort-url" value="${esc(ein.url !== undefined ? ein.url : so.url || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://api.anthropic.com/v1/claude_code/routines/trig_…/fire">
+        <small>Wird beim Erzeugen des Tokens angezeigt; die Kennung trig_… allein reicht auch.</small></label>
+      <div class="knoepfe"><button type="button" class="knopf" data-aktion="sofort-speichern"><ha-icon icon="mdi:content-save-outline"></ha-icon><span>Speichern</span></button>${so.token ? `<button type="button" class="knopf flach" data-aktion="sofort-token-entfernen"><ha-icon icon="mdi:key-remove"></ha-icon><span>Token entfernen</span></button>` : ""}</div>
+      <div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>Jeder Sofort-Start zählt zum Claude-Kontingent. Gestartet wird nur, wenn etwas offen ist – höchstens alle ${esc(so.abstand_min || 10)} Minuten und ${esc(so.max_stunde || 6)}-mal pro Stunde.</span></div>`;
     const kanaele = (d.youtube_kanaele || []).length ? `<h4><ha-icon icon="mdi:youtube"></ha-icon>Offizielle Video-Kanäle</h4><div class="chips">${d.youtube_kanaele.map((k) => `<a class="chip" href="https://www.youtube.com/channel/${esc(k.id)}" target="_blank" rel="noopener">${esc(k.name)}</a>`).join("")}</div>` : "";
-    return [["abos", abos], ["status", `<h4><ha-icon icon="mdi:database-sync-outline"></ha-icon>Datenquellen</h4><div class="tabelle-rahmen"><table class="tbl"><tbody>${status}</tbody></table></div>`], ["claude", claude], ["kanaele", kanaele], ["version", `<div class="stand">peBs BVB-Infos ${VERSION}</div>`], ["erkl", this._erklEinstellungen()]];
+    return [["abos", abos], ["status", `<h4><ha-icon icon="mdi:database-sync-outline"></ha-icon>Datenquellen</h4><div class="tabelle-rahmen"><table class="tbl"><tbody>${status}</tbody></table></div>`], ["claude", claude], ["sofort", sofort], ["kanaele", kanaele], ["version", `<div class="stand">peBs BVB-Infos ${VERSION}</div>`], ["erkl", this._erklEinstellungen()], ["erkl-sofort", this._erklSofort()]];
   }
 
   _erklEinstellungen() {
@@ -2521,8 +2584,18 @@ class PebsBvbKarte extends HTMLElement {
       <li><b>ESPN</b>: Live-Stand, Ereignisse, Statistik und Aufstellung während und nach dem Spiel – in allen Wettbewerben.</li>
       <li><b>Google News und kicker</b>: News, alle 30 Minuten.</li>
       <li><b>YouTube</b> (nur offizielle Kanäle von Sendern und Vereinen): Video-Zusammenfassungen nach dem Spiel.</li>
-      <li><b>Claude-Aufgabe</b>: recherchiert dreimal täglich, was es nirgends als Schnittstelle gibt – Sender und Sendebeginn, Champions League, DFB-Pokal, Kader mit Gesundheitszustand, Transfers, Noten, bester Spieler, Trikot. Läufe ohne offene Aufgabe enden sofort.</li></ul>
-      <p>„Aktualisieren“ oben ruft OpenLigaDB, ESPN, News und Videos sofort ab; die Recherche läuft nach Zeitplan.</p>`);
+      <li><b>Claude-Aufgabe</b>: recherchiert nach ihrem Zeitplan (siehe „Claude-Aufgabe“ oben), was es nirgends als Schnittstelle gibt – Sender und Sendebeginn, Champions League, DFB-Pokal, Kader mit Gesundheitszustand, Transfers, Noten, bester Spieler, Video, Trikot. Die tägliche Recherche läuft einmal am Tag, die Nachbereitung eines Spiels bis 3 Tage danach oder bis alles da ist. Läufe ohne offene Aufgabe enden sofort.</li></ul>
+      <p>„Aktualisieren“ oben ruft OpenLigaDB, ESPN, News und Videos sofort ab – und startet die Claude-Aufgabe gleich mit, wenn etwas offen ist und der Sofort-Start eingerichtet ist.</p>`);
+  }
+
+  _erklSofort() {
+    return this._erkl("Sofort-Start einrichten", `
+      <p>Damit „Aktualisieren“ und „Jetzt suchen“ die Claude-Aufgabe sofort starten können, braucht Home Assistant einmal einen Token dieser Aufgabe:</p>
+      <ol><li><a href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a> öffnen → „peBs BVB-Infos – Recherche“ → <b>Bearbeiten</b>.</li>
+      <li>Bei „Trigger“ auf <b>+</b> → <b>API</b> → <b>Token erzeugen</b>. Token und Adresse kopieren – der Token wird nur einmal angezeigt.</li>
+      <li>Hier bei „Sofort-Start der Claude-Aufgabe“ einfügen und <b>Speichern</b>. Steht „An“, ist es fertig.</li></ol>
+      <p><b>Sicherheit:</b> Der Token geht nur über die Verbindung der Karte an Home Assistant (nicht über einen Dienst, also nicht in den Ereignisverlauf), wird getrennt von den übrigen Daten gespeichert und nie wieder angezeigt. „Token entfernen“ schaltet den Sofort-Start aus.</p>
+      <p><b>Wann gestartet wird:</b> nur, wenn für die Recherche etwas offen ist (z. B. Video oder Noten nach einem Spiel, tägliche Recherche fällig) – sonst meldet die Zeile oben „nichts offen“. Höchstens alle 10 Minuten und 6-mal pro Stunde; Automationen können den Dienst pebs_bvb.aktualisieren mit „claude: true“ aufrufen.</p>`);
   }
 
   // ------------------------------------------------------------ Bedienung
@@ -2534,10 +2607,38 @@ class PebsBvbKarte extends HTMLElement {
     if (a === "tab") { this._tab = el.dataset.tab; this._render(); return; }
     if (a === "aktualisieren") {
       PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
-        await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "aktualisieren", service_data: { teil: "alles" }, return_response: true });
+        const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "aktualisieren", service_data: { teil: "alles", claude: true }, return_response: true });
+        const c = r && r.response && r.response.claude;
+        this._claudeMeldung = c ? { text: c.text || "", grund: c.grund || "", link: c.session_url || "", zeit: Date.now() } : null;
         await this._laden();
         const fehler = Object.values(this._d?.status || {}).filter((s) => s.fehler && s.fehler_zeit && Date.now() - new Date(s.fehler_zeit) < 60000).map((s) => s.fehler);
         return fehler.length ? fehler.join("; ") : true;
+      });
+      return;
+    }
+    if (a === "sofort-speichern") {
+      this._sp.speichern(el, async () => {
+        const ein = this._sofortEingabe || {};
+        const token = String(ein.token || "").trim();
+        const url = String(ein.url !== undefined ? ein.url : this._d?.sofort?.url || "").trim();
+        if (!token && !url) return "Bitte Token und Adresse eintragen.";
+        const nachricht = { type: `${DOMAIN}/sofort` };
+        if (token) nachricht.token = token;
+        if (url) nachricht.url = url;
+        await this._hass.callWS(nachricht);
+        this._sofortEingabe = {};
+        await this._laden();
+        return true;
+      });
+      return;
+    }
+    if (a === "sofort-token-entfernen") {
+      this._sp.speichern(el, async () => {
+        if (!window.confirm("Token entfernen? Der Sofort-Start ist dann aus; für einen neuen muss in claude.ai ein neuer Token erzeugt werden.")) return null;
+        await this._hass.callWS({ type: `${DOMAIN}/sofort`, token_entfernen: true });
+        this._sofortEingabe = {};
+        await this._laden();
+        return true;
       });
       return;
     }
@@ -2571,6 +2672,10 @@ class PebsBvbKarte extends HTMLElement {
       return;
     }
     const feld = el.dataset.feld;
+    if (feld === "sofort-token" || feld === "sofort-url") {
+      this._sofortEingabe = { ...(this._sofortEingabe || {}), [feld === "sofort-token" ? "token" : "url"]: el.value };
+      return;
+    }
     if (feld === "kader-suche") { this._kaderSuche = el.value; this._teilNeu("liste", this._kaderListe()); }
     if (feld === "news-suche") { this._newsSuche = el.value; this._newsAnzahl = 30; this._teilNeu("liste", this._newsListe()); }
     if (feld === "kader-sort" && e.type === "change") { this._kaderSort = el.value; this._teilNeu("liste", this._kaderListe()); }
@@ -2596,7 +2701,13 @@ class PebsBvbKarte extends HTMLElement {
       .titel { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; } .titel ha-icon { color: var(--akzent); }
       .unter { color: var(--ink2); font-size: 12px; margin: 2px 0 4px; }
       .rot { color: var(--rot); } .gruen { color: var(--gruen); } .orange { color: var(--orange); }
-      .knoepfe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+      .knoepfe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; } .knoepfe.mitte { justify-content: center; }
+      .claude-zeile { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--ink2); margin: 2px 0 4px; } .claude-zeile ha-icon { --mdc-icon-size: 16px; flex: none; color: var(--akzent); }
+      .claude-zeile.fehler, .claude-zeile.fehler ha-icon { color: var(--rot); } .claude-zeile a { color: var(--akzent); }
+      .textknopf { border: 0; background: none; padding: 0; font: inherit; color: var(--akzent); text-decoration: underline; cursor: pointer; }
+      .feld { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; font-size: 13px; } .feld > span { font-weight: 500; }
+      .feld input { font: inherit; font-size: 13px; color: var(--ink); background: var(--card-background-color, transparent); border: 1px solid var(--rand); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+      .feld small { color: var(--ink2); } .feld small a { color: var(--akzent); }
       .knopf { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--akzent); background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 18px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; text-decoration: none; }
       .knopf.flach { background: transparent; color: var(--akzent); border-color: var(--rand); }
       .knopf.klein { font-size: 12px; padding: 4px 10px; } .knopf ha-icon { --mdc-icon-size: 18px; } .knopf.klein ha-icon { --mdc-icon-size: 16px; }

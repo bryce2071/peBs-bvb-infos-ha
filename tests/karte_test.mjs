@@ -92,7 +92,7 @@ const erwartet = {
   kader: ["Emre Can", "verletzt", "Kreuzbandriss", "Niko Kovač"],
   transfers: ["Beispiel Spieler", "Gerücht", "ca. 20 Mio. €", "Anderer Spieler"],
   news: ["Wichtige Meldung", "Kovač vor Augsburg"],
-  einstellungen: ["Womit kannst du Fußball schauen?", "Datenquellen", "Claude-Aufgabe", "pebs_bvb.anweisung"],
+  einstellungen: ["Womit kannst du Fußball schauen?", "Datenquellen", "Claude-Aufgabe", "pebs_bvb.anweisung", "Sofort-Start der Claude-Aufgabe", "Sofort-Start einrichten", "Aus"],
 };
 for (const [tab, worte] of Object.entries(erwartet)) {
   karte._tab = tab;
@@ -126,4 +126,26 @@ leer._hass = hass; leer._uhr = karte._uhr;
 leer._d = { ...ansicht, naechstes: null, letztes: null, spiele: [], kader: null, transfers: null, news: [], news_highlights: [], trikot: {} };
 for (const [tab] of Object.entries(erwartet)) { leer._tab = tab; assert.ok(!html(leer._inhalt()).includes("undefined"), `leer ${tab}`); }
 assert.ok(!leer._kopf().includes("undefined"));
+// Sofort-Start: Letztes Spiel ohne Video und Noten → „Jetzt suchen“ bis 3 Tage danach, danach Hinweis
+const ohne = new Karte();
+ohne.setConfig({}); ohne._hass = hass; ohne._uhr = karte._uhr;
+const bald = new Date(Date.now() + 86400000).toISOString();
+ohne._d = { ...ansicht, letztes: { ...ansicht.letztes, video: null, bericht: null, suche_bis: bald } };
+ohne._tab = "letztes";
+let t = html(ohne._inhalt());
+assert.ok(t.includes('data-ort="letztes"') && t.includes("Gesucht wird bis") && t.includes("Noch keine Noten"), "Jetzt suchen");
+ohne._d.letztes.suche_bis = new Date(Date.now() - 60000).toISOString();
+t = html(ohne._inhalt());
+assert.ok(t.includes("Kein offizielles, kostenloses Video") && !t.includes('data-ort="letztes"'), "Suche vorbei");
+// Rückmeldung oben nach dem Drücken und Stand „An“ in den Einstellungen
+ohne._claudeMeldung = { text: "Claude-Recherche gestartet – das Ergebnis erscheint in ein paar Minuten.", grund: "gestartet", link: "https://claude.ai/code/s1", zeit: Date.now() };
+assert.ok(ohne._kopf().includes("Claude-Recherche gestartet") && ohne._kopf().includes("Sitzung ansehen"), "Rückmeldung");
+ohne._claudeMeldung = { text: "Sofort-Start der Claude-Aufgabe ist nicht eingerichtet (Einstellungen).", grund: "aus", link: "", zeit: Date.now() };
+assert.ok(ohne._kopf().includes("Einrichten"), "Einrichten-Knopf");
+ohne._claudeMeldung = null;
+ohne._d.sofort = { ...ansicht.sofort, aktiv: true, token: true, url: "https://api.anthropic.com/v1/claude_code/routines/trig_01AbCdEfGh/fire", gesetzt: new Date().toISOString(), letzter_start: new Date(Date.now() - 120000).toISOString(), session_url: "https://claude.ai/code/s1", letzte_aufgaben: ["nachbereitung"] };
+assert.ok(ohne._kopf().includes("Claude-Recherche vor 2 Min. gestartet"), "läuft-Zeile");
+ohne._tab = "einstellungen";
+t = html(ohne._inhalt());
+assert.ok(t.includes("<b>An</b>") && t.includes("Token entfernen") && t.includes("nachbereitung") && !t.includes("undefined"), "Sofort an");
 console.log("Karte: alle Reiter ok");

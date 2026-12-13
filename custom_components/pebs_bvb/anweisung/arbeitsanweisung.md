@@ -51,13 +51,13 @@ Nur für das Spiel mit dem genannten key (siehe kontext.kommende_spiele): Sender
 
 ## 4. Aufgabe „nachbereitung“
 
-Für das Spiel mit dem genannten key (kontext.letztes_spiel): ergänze, was in fehlt steht, und speichere `pebs_bvb.recherche_speichern {"aufgabe": "nachbereitung", "daten": {"spielbericht": {…}}}` mit:
+Für das Spiel mit dem genannten key (kontext.letztes_spiel): ergänze, was in fehlt steht. Die Nachbereitung bleibt offen, bis alles da ist – längstens bis suche_bis (3 Tage nach dem Spiel); jeder Lauf sucht erneut, was noch fehlt. Speichere `pebs_bvb.recherche_speichern {"aufgabe": "nachbereitung", "daten": {"spielbericht": {…}}}` mit:
 - spiel: `{"anpfiff": "…", "gegner": "…", "wettbewerb": "…"}` (immer angeben – daran wird das Spiel erkannt),
 - ergebnis („2:1“ aus BVB-Sicht), halbzeit, torschuetzen (minute, name, team bvb oder gegner, art z. B. „Elfmeter“, „Kopfball“, „Eigentor“, vorlage),
 - statistik: wichtige Mannschaftswerte als `{"name": "Ballbesitz", "bvb": "54 %", "gegner": "46 %"}` (Torschüsse, aufs Tor, xG, Ecken, Fouls, Zweikampfquote, Passquote),
-- noten: alle eingesetzten BVB-Spieler mit name, nr, note (kicker-Note 1,0–6,0, sobald veröffentlicht), bewertung (0–10, z. B. FotMob oder Sofascore), minuten, tore, vorlagen, text (ein Halbsatz); noten_quelle (z. B. „kicker (Noten), FotMob (Bewertung)“). Sind die kicker-Noten noch nicht da, nur die Bewertungen – der nächste Lauf ergänzt,
+- noten: alle eingesetzten BVB-Spieler mit name, nr, note (kicker-Note 1,0–6,0, sobald veröffentlicht), bewertung (0–10, z. B. FotMob oder Sofascore), minuten, tore, vorlagen, text (ein Halbsatz); noten_quelle (z. B. „kicker (Noten), FotMob (Bewertung)“). Sind die kicker-Noten noch nicht da, nur die Bewertungen – die Läufe der nächsten 24 Stunden ergänzen sie. Ist die kicker-Einzelkritik nicht lesbar, darfst du eine seriöse Übersicht nehmen, die die kicker-Noten wiedergibt, und nennst das in noten_quelle,
 - bester_spieler: name, nr, grund (z. B. „kicker: Spieler des Spiels“, „beste Bewertung 8,4“),
-- video: offizielle, kostenlose Zusammenfassung (YouTube-Video eines Kanals von DAZN, Sky, Sportschau, ZDF, RTL, Prime Video, Bundesliga oder Borussia Dortmund – oder eine Videoseite von sportschau.de bzw. zdf.de) mit url (https), titel, quelle, datum. Nie Uploads von Privatleuten oder Mitschnitte,
+- video: offizielle, kostenlose Zusammenfassung (YouTube-Video eines Kanals von DAZN, Sky, Sportschau, ZDF, RTL, Prime Video, Bundesliga oder Borussia Dortmund – oder eine frei abrufbare Videoseite von sportschau.de, zdf.de oder sport.sky.de) mit url (https), titel, quelle, datum. Nie Uploads von Privatleuten oder Mitschnitte. Der offizielle Bundesliga-Kanal auf YouTube ist in Deutschland meist gesperrt – nur nehmen, wenn es nichts anderes gibt. Findest du nichts, lass video weg (der nächste Lauf sucht wieder),
 - bericht: 3–5 Sätze zum Spiel auf Deutsch.
 Schon Vorhandenes musst du nicht noch einmal schicken; Leeres überschreibt nichts.
 

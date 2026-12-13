@@ -293,10 +293,41 @@ def test_offene_aufgaben():
     zustand["letzter_tageslauf"] = nach.isoformat()
     nb = logik.offene_aufgaben(zustand, nach)
     assert nb[0]["art"] == "nachbereitung" and nb[0]["key"] == "2026-12-12|augsburg"
-    zustand["berichte"] = {"2026-12-12|augsburg": {"noten": [1], "bester_spieler": {"name": "A"}, "bericht": "x"}}
+    assert nb[0]["suche_bis"] == "2026-12-15T16:25:00+00:00"  # Abpfiff (grob) + 3 Tage
+    # Erst Bewertungen, noch keine kicker-Noten → einen Tag lang weiter nach den Noten suchen
+    zustand["berichte"] = {"2026-12-12|augsburg": {"noten": [{"name": "A", "bewertung": 7.1}],
+                                                   "bester_spieler": {"name": "A"}, "bericht": "x"}}
+    assert [a["fehlt"] for a in logik.offene_aufgaben(zustand, nach)] == [["noten", "video"]]
+    zustand["berichte"]["2026-12-12|augsburg"]["noten"] = [{"name": "A", "note": 2.5}]
     assert [a["fehlt"] for a in logik.offene_aufgaben(zustand, nach)] == [["video"]]
+    # Ohne Video wird bei jedem Lauf weitergesucht – bis 3 Tage nach dem Spiel (früher nur 24 h)
+    zwei_tage = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
+    zustand["letzter_tageslauf"] = zwei_tage.isoformat()
+    assert [a["fehlt"] for a in logik.offene_aufgaben(zustand, zwei_tage)] == [["video"]]
+    vier_tage = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
+    zustand["letzter_tageslauf"] = vier_tage.isoformat()
+    assert [a["art"] for a in logik.offene_aufgaben(zustand, vier_tage)] == []
+    # Nur Bewertungen, aber schon mehr als 24 h vorbei → Noten gelten als erledigt
+    zustand["berichte"]["2026-12-12|augsburg"]["noten"] = [{"name": "A", "bewertung": 7.1}]
+    assert [a["fehlt"] for a in logik.offene_aufgaben(zustand, zwei_tage)] == [["video"]]
     zustand["video_gefunden"] = True
-    assert logik.offene_aufgaben(zustand, nach) == []
+    assert logik.offene_aufgaben(zustand, zwei_tage) == []
+    assert logik.nachbereitung_bis({"anpfiff": "2026-12-12T14:30:00+00:00"}) == "2026-12-15T16:25:00+00:00"
+
+
+def test_sofort_hilfen():
+    trig = "trig_01AbCdEfGhIjKlMnOpQrSt"
+    url = f"https://api.anthropic.com/v1/claude_code/routines/{trig}/fire"
+    assert logik.routine_url(trig) == url and logik.routine_url(url) == url
+    assert logik.routine_eingabe(f"https://claude.ai/code/routines/{trig}") == url
+    assert logik.routine_eingabe("") == "" and logik.routine_eingabe("quatsch") is None
+    assert logik.token_sauber("sk-ant-oat01-" + "a" * 40) and logik.token_sauber("geheim") is None
+    jetzt = datetime(2026, 12, 13, 14, 0, tzinfo=UTC)
+    starts = ["2026-12-13T12:30:00+00:00", "2026-12-13T13:30:00+00:00", "2026-12-13T13:50:00+00:00"]
+    assert logik.starts_stunde(starts, jetzt) == ["2026-12-13T13:30:00+00:00", "2026-12-13T13:50:00+00:00"]
+    assert "Token" in logik.sofort_fehlertext({"status": 401})
+    assert "nicht gefunden" in logik.sofort_fehlertext({"status": 404})
+    assert "pausiert" in logik.sofort_fehlertext({"status": 400, "meldung": "routine disabled"})
 
 
 def test_text_aus_listen():

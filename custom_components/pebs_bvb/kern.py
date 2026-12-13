@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import copy
 from datetime import UTC, datetime, timedelta
+import json
 import logging
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -25,6 +28,7 @@ from .const import (
     ABSTAND_SPIELPLAN,
     ABSTAND_SPIELPLAN_SPIELTAG,
     ABSTAND_VIDEO,
+    ANTHROPIC_VERSION,
     BVB_ESPN_ID,
     BVB_OPENLIGA_ID,
     BVB_WEBSEITE,
@@ -39,8 +43,13 @@ from .const import (
     NAME,
     NEWS_MAX,
     NEWS_QUELLEN,
+    ROUTINE_BETA,
+    ROUTINEN_SEITE,
     SIGNAL_NEU,
+    SOFORT_ABSTAND_MIN,
+    SOFORT_MAX_STUNDE,
     SPEICHER_SCHLUESSEL,
+    SPEICHER_SOFORT,
     SPEICHER_VERSION,
     STANDARD_ABOS,
     TAKT,
@@ -53,6 +62,17 @@ _LOGGER = logging.getLogger(__name__)
 ANFANG = datetime(2000, 1, 1, tzinfo=UTC)
 ANWEISUNG = Path(__file__).parent / "anweisung" / "arbeitsanweisung.md"
 AUFGABE = Path(__file__).parent / "anweisung" / "aufgabe.md"
+TEXT_TOKEN_FALSCH = ("Der Token sieht nicht richtig aus – er beginnt mit „sk-ant-“ und wird in claude.ai nur einmal "
+                     "angezeigt (geplante Aufgabe → Bearbeiten → bei „Trigger“ auf + → API → Token erzeugen).")
+TEXT_ADRESSE_FALSCH = ("Die Adresse muss so aussehen: https://api.anthropic.com/v1/claude_code/routines/trig_…/fire "
+                       "(oder nur die Kennung trig_…).")
+
+
+def _wahr(wert: Any) -> bool:
+    """True für True, 1 und Texte wie „true“, „ja“, „on“."""
+    if isinstance(wert, bool):
+        return wert
+    return str(wert).strip().lower() in ("true", "1", "ja", "yes", "on")
 
 
 def _saison(jetzt: datetime) -> int:
@@ -72,6 +92,7 @@ def _leer() -> dict[str, Any]:
         "auto": {"spiele": [], "tabelle": [], "torschuetzen": [], "saison": None, "news": [], "live": {},
                  "videos": {}, "vergleiche_ol": {}, "espn_ids": {}},
         "status": {},
+        "sofort": {},
     }
 
 
@@ -80,6 +101,9 @@ class BvbKern:
         self.hass = hass
         self.entry = entry
         self.store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
+        # Token und Adresse für den Sofort-Start liegen getrennt von den Daten (kommen nie in die Ansicht)
+        self.sofort_store = Store(hass, SPEICHER_VERSION, SPEICHER_SOFORT)
+        self._start: dict[str, str] = {"token": "", "url": "", "gesetzt": ""}
         self.daten: dict[str, Any] = _leer()
         self.ansicht: dict[str, Any] = {}
         self.quellen = Quellen(hass)
@@ -100,6 +124,11 @@ class BvbKern:
                 else:
                     leer[k] = v
             self.daten = leer
+        start = await self.sofort_store.async_load()
+        if isinstance(start, dict):
+            token = logik.token_sauber(start.get("token")) or ""
+            self._start = {"token": token, "url": logik.routine_url(start.get("url")) or "",
+                           "gesetzt": str(start.get("gesetzt") or "") if token else ""}
         self._nach_update()
         self.aufgabe = await self.hass.async_add_executor_job(AUFGABE.read_text, "utf-8")
         self._ansicht_bauen()
@@ -339,6 +368,122 @@ class BvbKern:
                 vids.pop(alt, None)
         return True
 
+    # ------------------------------------------------------------ Sofort-Start der Claude-Aufgabe
+
+    @property
+    def sofort_aktiv(self) -> bool:
+        return bool(self._start.get("token") and self._start.get("url"))
+
+    def _sofort_ansicht(self, jetzt: datetime) -> dict[str, Any]:
+        """Stand des Sofort-Starts für die Karte – ohne Token."""
+        s = self.daten.get("sofort") or {}
+        return {
+            "aktiv": self.sofort_aktiv, "token": bool(self._start.get("token")),
+            "gesetzt": self._start.get("gesetzt") or "", "url": self._start.get("url") or "",
+            "letzter_start": s.get("letzter_start") or "", "session_url": s.get("session_url") or "",
+            "letzte_aufgaben": s.get("letzte_aufgaben") or [], "fehler": s.get("fehler") or "",
+            "fehler_stand": s.get("fehler_stand") or "", "starts_stunde": len(logik.starts_stunde(s.get("starts"), jetzt)),
+            "abstand_min": SOFORT_ABSTAND_MIN, "max_stunde": SOFORT_MAX_STUNDE, "routinen_seite": ROUTINEN_SEITE,
+        }
+
+    async def async_sofort_setzen(self, *, token: Any = None, url: Any = None, token_entfernen: bool = False
+                                  ) -> str:
+        """Token und/oder Adresse der geplanten Aufgabe ändern. Leer = unverändert. Gibt einen Fehlertext zurück
+        (dann wird nichts gespeichert) oder ""."""
+        neu = dict(self._start)
+        if str(url or "").strip():
+            adresse = logik.routine_eingabe(url)
+            if not adresse:
+                return TEXT_ADRESSE_FALSCH
+            neu["url"] = adresse
+        if token_entfernen:
+            neu["token"], neu["gesetzt"] = "", ""
+        elif str(token or "").strip():
+            sauber = logik.token_sauber(token)
+            if not sauber:
+                return TEXT_TOKEN_FALSCH
+            if sauber != neu["token"]:
+                neu["token"], neu["gesetzt"] = sauber, logik.iso(dt_util.utcnow()) or ""
+        if neu != self._start:
+            token_neu = neu["token"] != self._start.get("token")
+            self._start = neu
+            await self.sofort_store.async_save(dict(neu))
+            if token_neu or not neu["token"]:
+                s = self.daten.setdefault("sofort", {})
+                s["fehler"], s["fehler_stand"] = "", ""
+            _LOGGER.info("%s: Sofort-Start %s", NAME, "eingerichtet" if self.sofort_aktiv else "aus")
+            self._fertig()
+        return ""
+
+    async def _claude_starten(self, jetzt: datetime) -> dict[str, Any]:
+        """Startet die geplante Claude-Aufgabe sofort – nur wenn etwas offen ist und nicht eben erst gestartet."""
+        if not self.sofort_aktiv:
+            return {"gestartet": False, "grund": "aus",
+                    "text": "Sofort-Start der Claude-Aufgabe ist nicht eingerichtet (Einstellungen)."}
+        offen = logik.offene_aufgaben(self._zustand(jetzt), jetzt)
+        if not offen:
+            return {"gestartet": False, "grund": "nichts_offen",
+                    "text": "Für die Claude-Recherche ist gerade nichts offen."}
+        s = self.daten.setdefault("sofort", {})
+        letzter = logik.zeit(s.get("letzter_start"))
+        if letzter and timedelta(0) <= jetzt - letzter < timedelta(minutes=SOFORT_ABSTAND_MIN):
+            minuten = max(1, int((jetzt - letzter).total_seconds() // 60))
+            return {"gestartet": False, "grund": "laeuft", "session_url": s.get("session_url") or "",
+                    "text": f"Die Claude-Recherche läuft schon (vor {minuten} Min. gestartet)."}
+        starts = logik.starts_stunde(s.get("starts"), jetzt)
+        if len(starts) >= SOFORT_MAX_STUNDE:
+            return {"gestartet": False, "grund": "grenze",
+                    "text": f"Schon {len(starts)} Sofort-Starts in der letzten Stunde – der nächste planmäßige Lauf "
+                            "übernimmt."}
+        arten = [a["art"] for a in offen]
+        antwort = await self._routine_feuern(f"pebs-bvb-sofort: {', '.join(arten)}")
+        zeit_iso = logik.iso(dt_util.utcnow()) or ""
+        if not antwort.get("ok"):
+            s.update(starts=starts, fehler=logik.sofort_fehlertext(antwort), fehler_stand=zeit_iso)
+            _LOGGER.warning("%s: Claude-Aufgabe nicht gestartet (HTTP %s): %s", NAME, antwort.get("status"),
+                            s["fehler"])
+            return {"gestartet": False, "grund": "fehler", "text": s["fehler"]}
+        link = logik.link(antwort.get("session_url"), nur_https=True)
+        s.update(starts=[*starts, zeit_iso], letzter_start=zeit_iso, session_url=link, letzte_aufgaben=arten,
+                 fehler="", fehler_stand="")
+        _LOGGER.info("%s: Claude-Aufgabe sofort gestartet (%s)", NAME, ", ".join(arten))
+        return {"gestartet": True, "grund": "gestartet", "aufgaben": arten, "session_url": link,
+                "text": "Claude-Recherche gestartet – das Ergebnis erscheint in ein paar Minuten."}
+
+    async def _routine_feuern(self, text: str) -> dict[str, Any]:
+        """POST …/fire der geplanten Aufgabe. Antwort ohne Token: ok, status, session_url bzw. meldung."""
+        kopf = {
+            "Authorization": f"Bearer {self._start['token']}",
+            "anthropic-version": ANTHROPIC_VERSION,
+            "anthropic-beta": ROUTINE_BETA,
+            "Content-Type": "application/json",
+            "User-Agent": f"HomeAssistant-peBs-BVB-Infos/{VERSION}",
+        }
+        try:
+            async with async_get_clientsession(self.hass).post(
+                self._start["url"], data=json.dumps({"text": text}).encode("utf-8"), headers=kopf,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as antwort:
+                roh = await antwort.text(errors="replace")
+                status = int(antwort.status or 0)
+        except TimeoutError:
+            return {"ok": False, "status": 0, "meldung": "keine Antwort innerhalb von 30 Sekunden"}
+        except aiohttp.ClientError as err:
+            meldung = str(err).strip()
+            return {"ok": False, "status": 0,
+                    "meldung": (f"{type(err).__name__}: {meldung}" if meldung else type(err).__name__)[:200]}
+        try:
+            daten = json.loads(roh or "{}")
+        except ValueError:
+            daten = {}
+        if not isinstance(daten, dict):
+            daten = {}
+        if status >= 400 or status == 0:
+            fehler = daten.get("error")
+            meldung = str(fehler.get("message") or "")[:200] if isinstance(fehler, dict) else ""
+            return {"ok": False, "status": status, "meldung": meldung}
+        return {"ok": True, "status": status, "session_url": str(daten.get("claude_code_session_url") or "")[:300]}
+
     # ------------------------------------------------------------ Ansicht
 
     def _ansicht_bauen(self) -> None:
@@ -389,6 +534,7 @@ class BvbKern:
             letztes["bericht"] = bericht
             letztes["live"] = auto["live"].get(letztes["key"])
             letztes["video"] = (bericht or {}).get("video") or auto["videos"].get(letztes["key"])
+            letztes["suche_bis"] = logik.nachbereitung_bis(letztes)
             bester = logik.bester_spieler(bericht)
             letztes["bester"] = bester
         trikot = dict(r.get("trikot") or {})
@@ -412,7 +558,7 @@ class BvbKern:
             "kader": kader, "transfers": r.get("transfers"), "news": auto["news"],
             "news_highlights": (r.get("news_highlights") or {}).get("liste") or [],
             "trikot": trikot, "youtube_kanaele": self._kanaele(),
-            "status": d["status"],
+            "status": d["status"], "sofort": self._sofort_ansicht(jetzt),
             "recherche": {"stand": d["recherche_stand"], "laeufe": d["laeufe"][:8], "aufgabe_text": self.aufgabe,
                           "letzter_tageslauf": d["letzter_tageslauf"],
                           "offen": logik.offene_aufgaben(self._zustand(jetzt), jetzt)},
@@ -441,8 +587,11 @@ class BvbKern:
             nur = None if teil == "alles" else {teil}
             async with self._sperre:
                 await self._ausfuehren(jetzt, nur=nur, erzwingen=True)
+            antwort: dict[str, Any] = {"status": self.daten["status"]}
+            if _wahr(daten.get("claude")):
+                antwort["claude"] = await self._claude_starten(dt_util.utcnow())
             self._fertig()
-            return {"status": self.daten["status"]}
+            return antwort
         if name == DIENST_EINSTELLUNGEN:
             return self._einstellungen(daten)
         raise ServiceValidationError(f"Unbekannter Dienst {name}")
