@@ -10,7 +10,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -58,6 +58,13 @@ const zahl = (z) => (z === null || z === undefined || z === "" ? "–" : String(
 const linkOk = (u) => typeof u === "string" && /^https?:\/\//i.test(u);
 const youtubeId = (u) => { const m = /(?:v=|youtu\.be\/|\/embed\/|\/shorts\/)([A-Za-z0-9_-]{11})/.exec(u || ""); return m ? m[1] : ""; };
 const istBvb = (name) => /dortmund|\bbvb\b/i.test(String(name || ""));
+// Videos je Spiel: Rubrik → [Überschrift, Symbol]
+const VIDEO_ARTEN = {
+  zusammenfassung: ["Spielzusammenfassung / Highlights", "mdi:youtube"],
+  interview: ["Interviews vom Spiel", "mdi:microphone-outline"],
+  pk_nach: ["Pressekonferenz nach dem Spiel", "mdi:account-voice"],
+  pk_vor: ["Pressekonferenz vor dem Spiel", "mdi:account-voice"],
+};
 const kurzName = (name) => String(name || "").replace(/^(1\.\s*)?(FC|SC|SV|VfB|VfL|TSG|FSV|RB|BV|SpVgg|FK|AC|AS)\s+/i, "").replace(/\s+(04|05|07|09|1899|1846)$/, "");
 
 /* Zeiten immer in der Zeitzone von Home Assistant anzeigen */
@@ -2200,6 +2207,12 @@ class PebsBvbKarte extends HTMLElement {
     teile.push(["sehbar", this._sehbarBox(n) + this._naechstesSehbar(n)]);
     teile.push(["tv", `<h4><ha-icon icon="mdi:television"></ha-icon>Wo läuft das Spiel?</h4>${this._tvListe(n)}`]);
     teile.push(["vergleich", this._vergleich(n)]);
+    const pk = this._clipTeile(n, ["pk_vor"]);
+    const anpfiff = Date.parse(n.anpfiff);
+    const bald = !isNaN(anpfiff) && anpfiff - Date.now() <= 4 * 86400000;
+    if (pk.length) teile.push(...pk);
+    else if (bald) teile.push(["clips-pk_vor", `<h4><ha-icon icon="${VIDEO_ARTEN.pk_vor[1]}"></ha-icon>${VIDEO_ARTEN.pk_vor[0]}</h4>${this._leer("mdi:account-voice-off", "Noch kein Video. Die Pressekonferenz erscheint meist 1–2 Tage vor dem Spiel – die Integration schaut alle 10 Minuten in die offiziellen YouTube-Kanäle, die Claude-Aufgabe bei der täglichen Recherche.")}`]);
+    if (pk.length || bald) teile.push(["video-neu", this._videoNeu(n, "naechstes")]);
     teile.push(["weiter", this._wgSpiel(n)]);
     teile.push(["erkl", this._erklSpiel()]);
     return teile;
@@ -2268,13 +2281,35 @@ class PebsBvbKarte extends HTMLElement {
       <p><b>Ort und Land</b> kommen aus OpenLigaDB bzw. der Recherche, die Anstoßzeit in der Bundesliga direkt von OpenLigaDB (ändert sich, sobald die DFL ein Spiel neu ansetzt).</p>
       <p><b>Live:</b> Ab 30 Minuten vor dem Anpfiff holt die Integration jede Minute Stand, Tore, Karten, Wechsel, Statistik und Aufstellung (ESPN). Oben erscheint dann auf allen Reitern ein roter LIVE-Streifen.</p>
       <p><b>Direkter Vergleich:</b> Bilanz und letzte Duelle über alle Wettbewerbe aus der Recherche; solange die fehlt, die Bundesliga-Duelle aus OpenLigaDB.</p>
+      <p><b>Pressekonferenz vor dem Spiel:</b> Ab 4 Tagen vor dem Spiel sucht die Integration alle 10 Minuten in den offiziellen YouTube-Kanälen danach, die Claude-Aufgabe ab 3 Tagen bei der täglichen Recherche – meist erscheint sie 1–2 Tage vorher. Aufs Vorschaubild tippen, dann läuft sie hier. Mit <b>Video hinzufügen</b> kannst du einen Link (z. B. aus „Teilen“ in der YouTube-App) selbst eintragen; <b>Ausblenden</b> entfernt ein unpassendes Video für immer.</p>
       <p>Mit <b>Kopieren, Teilen, Als Aufgabe</b> kannst du das Spiel weitergeben – „Als Aufgabe“ legt in peBs Familienaufgaben einen Termin zum Schauen an.</p>`);
   }
 
   // ------------------------------------------------------------ Letztes Spiel
 
+  /* Welches beendete Spiel „Letztes Spiel“ zeigt: das gewählte oder das letzte */
+  _gewaehltesSpiel() {
+    const d = this._d || {};
+    if (this._spielWahl && (!d.letztes || this._spielWahl !== d.letztes.key)) {
+      const s = (d.letzte_spiele || []).find((x) => x.key === this._spielWahl);
+      if (s) return s;
+    }
+    return d.letztes || (d.letzte_spiele || [])[0] || null;
+  }
+
+  _spielChips(aktiv) {
+    const liste = (this._d && this._d.letzte_spiele) || [];
+    if (liste.length < 2) return "";
+    return `<div class="chips spielwahl">${liste.map((s) => {
+      const erg = s.ergebnis && s.ergebnis.bvb !== null && s.ergebnis.bvb !== undefined ? s.ergebnis : null;
+      const ausgang = erg ? (erg.bvb > erg.gegner ? "S" : erg.bvb < erg.gegner ? "N" : "U") : "";
+      const stand = erg ? ` <span class="erg-${ausgang}">${s.heimspiel ? erg.bvb : erg.gegner}:${s.heimspiel ? erg.gegner : erg.bvb}</span>` : "";
+      return `<button type="button" class="chip${aktiv && s.key === aktiv.key ? " aktiv" : ""}" data-aktion="spiel-waehlen" data-key="${esc(s.key)}" title="${esc(`${s.heimspiel ? "BVB – " + s.gegner : s.gegner + " – BVB"}, ${s.wettbewerb || ""}`)}">${esc(this._uhr.kurz(s.anpfiff))} ${esc(kurzName(s.gegner))}${stand}</button>`;
+    }).join("")}</div>`;
+  }
+
   _tabLetztes() {
-    const l = this._d.letztes;
+    const l = this._gewaehltesSpiel();
     if (!l) return [["leer", this._leer("mdi:history", "Noch kein beendetes Spiel.")], ["erkl", this._erklLetztes()]];
     const b = l.bericht || {};
     const tore = (b.torschuetzen && b.torschuetzen.length ? b.torschuetzen.map((t) => ({ minute: t.minute, name: t.name, team: t.team, zusatz: [t.art, t.vorlage ? `Vorlage ${t.vorlage}` : ""].filter(Boolean).join(", ") }))
@@ -2283,7 +2318,8 @@ class PebsBvbKarte extends HTMLElement {
     const toreHtml = tore.length ? `<div class="tore">${tore.map((t) => `<div class="tor ${t.team === "bvb" ? "bvb" : "fremd"}"><ha-icon icon="mdi:soccer"></ha-icon><span class="min">${esc(String(t.minute ?? "").replace(/'?$/, "'"))}</span><span>${esc(t.name)}${t.zusatz ? ` <small>(${esc(t.zusatz)})</small>` : ""}</span></div>`).join("")}</div>` : "";
     const halb = (l.ergebnis || {}).halbzeit || b.halbzeit;
     const kopf = `<div class="karte-spiel"><div class="wettbewerb"><ha-icon icon="mdi:trophy-outline"></ha-icon>${esc(l.wettbewerb)}${l.runde ? ` · ${esc(l.runde)}` : ""} · ${esc(this._uhr.lang(l.anpfiff))}</div>${this._paarung(l, true)}${halb ? `<div class="halbzeit">Halbzeit ${esc(halb)}</div>` : ""}${this._ort(l)}${toreHtml}</div>`;
-    const teile = [["kopf", kopf], ["video", this._video(l)]];
+    const teile = [["wahl", this._spielChips(l)], ["kopf", kopf], ["video", this._video(l)],
+      ...this._clipTeile(l, ["interview", "pk_nach", "pk_vor"]), ["video-neu", this._videoNeu(l, "letztes")]];
     if (l.bester) teile.push(["bester", `<div class="hinweis-box gut"><ha-icon icon="mdi:star-circle"></ha-icon><div><b>Bester BVB-Spieler: ${l.bester.nr !== null && l.bester.nr !== undefined ? `#${esc(l.bester.nr)} ` : ""}${esc(l.bester.name)}</b>${l.bester.grund ? `<br><small>${esc(l.bester.grund)}</small>` : ""}</div></div>`]);
     teile.push(["noten", this._noten(b, l)]);
     const stat = ((l.live || {}).statistik || []).length ? l.live.statistik : b.statistik || [];
@@ -2296,9 +2332,10 @@ class PebsBvbKarte extends HTMLElement {
     return teile;
   }
 
-  /* Nach dem Spiel wird bis „suche_bis“ (Abpfiff + 3 Tage) nach Video, Noten und Bericht gesucht */
+  /* Nach dem letzten Spiel wird bis „suche_bis“ (Abpfiff + 3 Tage) nach Video, Noten und Bericht gesucht */
   _sucheLaeuft(l) {
-    const bis = l && l.suche_bis ? Date.parse(l.suche_bis) : NaN;
+    if (!l || (this._d && this._d.letztes && l.key !== this._d.letztes.key)) return false; // frühere Spiele: keine Suche mehr
+    const bis = l.suche_bis ? Date.parse(l.suche_bis) : NaN;
     return !isNaN(bis) && Date.now() < bis;
   }
 
@@ -2312,23 +2349,75 @@ class PebsBvbKarte extends HTMLElement {
 
   _video(l) {
     const v = l.video;
+    const kopf = `<h4><ha-icon icon="${VIDEO_ARTEN.zusammenfassung[1]}"></ha-icon>${VIDEO_ARTEN.zusammenfassung[0]}</h4>`;
     if (!v || !linkOk(v.url)) {
       if (!this._sucheLaeuft(l)) {
-        return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4>${this._leer("mdi:movie-off-outline", "Kein offizielles, kostenloses Video zu diesem Spiel gefunden (gesucht bis 3 Tage nach dem Spiel).")}`;
+        return `${kopf}${this._leer("mdi:movie-off-outline", "Kein offizielles, kostenloses Video zu diesem Spiel gefunden (gesucht bis 3 Tage nach dem Spiel). Unten bei „Video hinzufügen“ kannst du selbst einen Link eintragen.")}`;
       }
       const kanaele = ((this._d && this._d.youtube_kanaele) || []).map((k) => k.name).filter(Boolean).join(", ");
       const wege = [kanaele ? `alle 10 Minuten in den offiziellen YouTube-Kanälen (${esc(kanaele)})` : "",
         "bei jedem Lauf der Claude-Aufgabe auf zdf.de, sportschau.de, bundesliga.com und den YouTube-Kanälen der Sender"].filter(Boolean).join(" und ");
       const bundesliga = l.wettbewerb === "Bundesliga" ? " Frei abrufbare Zusammenfassungen gibt es bei Bundesliga-Spielen meist erst ab Montag (ZDF) bzw. Dienstag (bundesliga.com)." : "";
-      return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4>${this._leer("mdi:movie-search-outline", `Noch kein offizielles, kostenloses Video zu diesem Spiel. Gesucht wird bis ${esc(this._sucheBis(l))}: ${wege}.${bundesliga}`)}${this._jetztSuchen()}`;
+      return `${kopf}${this._leer("mdi:movie-search-outline", `Noch kein offizielles, kostenloses Video zu diesem Spiel. Gesucht wird bis ${esc(this._sucheBis(l))}: ${wege}.${bundesliga}`)}${this._jetztSuchen()}`;
     }
     const id = youtubeId(v.url);
-    const ausblenden = `<button type="button" class="textknopf" data-aktion="video-ausblenden" data-key="${esc(l.key || "")}" title="Dieses Video nicht mehr anzeigen und nie wieder vorschlagen (z. B. weil es ein Abo braucht) – die Suche nach einem anderen läuft weiter">Ausblenden</button>`;
-    const titel = `<div class="video-titel"><b>${esc(v.titel || "Zusammenfassung")}</b><br><small>${esc(v.quelle || "")}${v.datum ? ` · ${esc(this._uhr.vor(v.datum))}` : ""} · <a href="${esc(v.url)}" target="_blank" rel="noopener">öffnen ↗</a> · ${ausblenden}</small></div>`;
-    if (id) {
-      return `<h4><ha-icon icon="mdi:youtube"></ha-icon>Zusammenfassung</h4><div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${titel}`;
+    const titel = `<div class="video-titel"><b>${esc(v.titel || "Zusammenfassung")}</b><br><small>${esc(v.quelle || "")}${v.datum ? ` · ${esc(this._uhr.vor(v.datum))}` : ""} · <a href="${esc(v.url)}" target="_blank" rel="noopener">öffnen ↗</a> · ${this._ausblendenKnopf(l.key, v.url)}</small></div>`;
+    if (id && v.einbettbar !== false) {
+      return `${kopf}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${titel}`;
     }
-    return `<h4><ha-icon icon="mdi:movie-open-outline"></ha-icon>Zusammenfassung</h4><a class="video-link" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
+    if (id) {
+      return `${kopf}<a class="video vorschau" href="${esc(v.url)}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" loading="lazy" data-ersatz=".vorschau"><span class="vorschau-text"><ha-icon icon="mdi:youtube"></ha-icon>Auf YouTube ansehen – der Kanal erlaubt kein Abspielen in der Karte</span></a>${titel}`;
+    }
+    return `${kopf}<a class="video-link" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
+  }
+
+  _ausblendenKnopf(key, url) {
+    return `<button type="button" class="textknopf" data-aktion="video-ausblenden" data-key="${esc(key || "")}" data-url="${esc(url || "")}" title="Dieses Video nicht mehr anzeigen und nie wieder vorschlagen (z. B. weil es ein Abo braucht oder nicht passt)">Ausblenden</button>`;
+  }
+
+  /* Weitere Videos eines Spiels: je Rubrik ein eigener Bereich, damit ein laufendes Video weiterläuft */
+  _clipTeile(s, arten) {
+    const clips = ((s && s.clips) || []).filter((c) => c && linkOk(c.url));
+    return arten.map((art) => [art, clips.filter((c) => c.art === art)]).filter(([, liste]) => liste.length)
+      .map(([art, liste]) => [`clips-${art}`, `<h4><ha-icon icon="${VIDEO_ARTEN[art][1]}"></ha-icon>${VIDEO_ARTEN[art][0]}</h4><div class="clips">${liste.map((c) => this._clip(c, s.key)).join("")}</div>`]);
+  }
+
+  _clip(c, key) {
+    const id = youtubeId(c.url);
+    const sch = id ? `yt:${id}` : c.url;
+    const titel = esc(c.titel || "Video");
+    const unter = [c.quelle ? esc(c.quelle) : "", c.datum ? esc(this._uhr.vor(c.datum)) : "", c.herkunft === "manuell" ? "von dir eingetragen" : ""].filter(Boolean).join(" · ");
+    if (id && c.einbettbar !== false && this._spielt === sch) {
+      return `<div class="clip offen"><div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&autoplay=1" title="${titel}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+        <div class="video-titel"><b>${titel}</b><br><small>${unter ? `${unter} · ` : ""}<a href="${esc(c.url)}" target="_blank" rel="noopener">öffnen ↗</a> · ${this._ausblendenKnopf(key, c.url)}</small></div></div>`;
+    }
+    const nurYoutube = id && c.einbettbar === false;
+    const bild = id ? `<span class="clip-bild"><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" loading="lazy" data-ersatz=".clip-bild"><ha-icon icon="${nurYoutube ? "mdi:open-in-new" : "mdi:play-circle"}"></ha-icon></span>`
+      : `<span class="clip-bild ohne"><ha-icon icon="mdi:open-in-new"></ha-icon></span>`;
+    const text = `<span class="clip-text"><b>${titel}</b>${unter ? `<small>${unter}</small>` : ""}${nurYoutube ? `<small class="clip-hinweis">läuft nur auf YouTube</small>` : !id ? `<small class="clip-hinweis">öffnet die Videoseite</small>` : ""}</span>`;
+    const haupt = id && !nurYoutube
+      ? `<button type="button" class="clip-zeile" data-aktion="video-abspielen" data-sch="${esc(sch)}" title="Hier abspielen">${bild}${text}</button>`
+      : `<a class="clip-zeile" href="${esc(c.url)}" target="_blank" rel="noopener" title="Öffnen bei ${esc(c.quelle || "der Quelle")}">${bild}${text}</a>`;
+    return `<div class="clip">${haupt}<div class="clip-links"><small>${id && !nurYoutube ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">auf YouTube ↗</a> · ` : ""}${this._ausblendenKnopf(key, c.url)}</small></div></div>`;
+  }
+
+  /* Video von Hand eintragen: Link und Rubrik (beim nächsten Spiel nur die Pressekonferenz vor dem Spiel) */
+  _videoNeu(s, ort) {
+    const ein = (this._videoEingabe || {})[ort];
+    if (!ein) {
+      return `<div class="knoepfe"><button type="button" class="knopf flach klein" data-aktion="video-neu" data-ort="${ort}"><ha-icon icon="mdi:video-plus-outline"></ha-icon><span>Video hinzufügen</span></button></div>`;
+    }
+    const arten = ort === "naechstes" ? ["pk_vor"] : ["zusammenfassung", "interview", "pk_nach", "pk_vor"];
+    const art = arten.includes(ein.art) ? ein.art : arten.length === 1 ? arten[0] : s.video ? "interview" : "zusammenfassung";
+    const m = (this._videoMeldung || {})[ort];
+    const meldung = m && Date.now() - m.zeit < 180000 ? `<div class="hinweis-box gut"><ha-icon icon="mdi:check-circle-outline"></ha-icon><div>${esc(m.text)}</div></div>` : "";
+    const spiel = `${s.heimspiel ? "BVB – " + s.gegner : s.gegner + " – BVB"} am ${this._uhr.kurz(s.anpfiff)}`;
+    return `<div class="video-neu"><h4><ha-icon icon="mdi:video-plus-outline"></ha-icon>Video hinzufügen</h4>${meldung}
+      <label class="feld"><span>Link zum Video</span><input type="url" inputmode="url" data-feld="video-url" data-ort="${ort}" value="${esc(ein.url || "")}" placeholder="https://youtu.be/…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="feld"><span>Titel (optional)</span><input type="text" data-feld="video-titel" data-ort="${ort}" value="${esc(ein.titel || "")}" placeholder="sonst der Titel von YouTube" autocomplete="off"><small>Nur nötig, wenn der Kanal das Einbetten sperrt – dann nennt YouTube keinen Titel.</small></label>
+      ${arten.length > 1 ? `<div class="feld"><span>Rubrik</span><div class="chips">${arten.map((a) => `<button type="button" class="chip${a === art ? " aktiv" : ""}" data-aktion="video-art" data-ort="${ort}" data-wert="${a}">${VIDEO_ARTEN[a][0]}</button>`).join("")}</div></div>` : ""}
+      <div class="knoepfe"><button type="button" class="knopf" data-aktion="video-hinzufuegen" data-ort="${ort}" data-key="${esc(s.key)}" data-art="${art}"><ha-icon icon="mdi:plus"></ha-icon><span>Hinzufügen</span></button><button type="button" class="knopf flach" data-aktion="video-neu-zu" data-ort="${ort}"><span>Schließen</span></button></div>
+      <div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>Für ${esc(spiel)} als „${VIDEO_ARTEN[art][0]}“. Nur frei abrufbare Videos ohne Login und Abo: YouTube (auch youtu.be-Links aus „Teilen“), zdf.de, sportschau.de, ardmediathek.de, bundesliga.com.</span></div></div>`;
   }
 
   _noten(b, l) {
@@ -2349,9 +2438,13 @@ class PebsBvbKarte extends HTMLElement {
     return this._erkl("So funktioniert „Letztes Spiel“", `
       <p><b>Ergebnis und Tore</b> kommen sofort nach Abpfiff (Bundesliga: OpenLigaDB, sonst ESPN), die <b>Statistik</b> (Ballbesitz, Schüsse, Ecken …) und die <b>Aufstellung</b> von ESPN.</p>
       <p><b>Noten und Bewertungen:</b> Nach dem Spiel holt die Claude-Aufgabe die kicker-Noten (1 = sehr gut, 6 = ungenügend; grün bis 2,0) und eine Bewertung von 0 bis 10 (z. B. FotMob; grün ab 7,5). Der <b>beste BVB-Spieler</b> erscheint mit Name und Rückennummer oben rechts auf dem Trikot.</p>
-      <p><b>Video:</b> Nur offizielle Zusammenfassungen, die in Deutschland <b>ohne Login und ohne Abo</b> laufen: YouTube-Videos aus den Kanälen von Sendern und Vereinen (direkt eingebettet) sowie Videoseiten von zdf.de, sportschau.de, ardmediathek.de und bundesliga.com (als Link). Seiten mit Login oder Abo (z. B. sport.sky.de, DAZN, RTL+) lehnt die Integration ab, ebenso Re-Uploads von Privatkanälen. Der offizielle Bundesliga-Kanal auf YouTube ist in Deutschland gesperrt. Bei Bundesliga-Spielen gibt es frei abrufbare Zusammenfassungen meist erst ab Montag (Kanäle des ZDF) bzw. ab Dienstag (bundesliga.com, englischer Kommentar).</p>
-      <p><b>Ausblenden:</b> Passt ein Video nicht (z. B. doch nur mit Abo), unter dem Video auf „Ausblenden“ tippen. Es wird dann nie wieder vorgeschlagen, und die Suche nach einem anderen läuft weiter, solange das Spiel nachbereitet wird.</p>
-      <p><b>Wie lange gesucht wird:</b> bis 3 Tage nach dem Spiel oder bis alles da ist. Die Integration schaut alle 10 Minuten in die offiziellen YouTube-Kanäle; die Claude-Aufgabe sucht bei jedem Lauf (laut Zeitplan in den Einstellungen) Video, Noten, besten Spieler und Spielbericht – zusätzlich auf zdf.de, sportschau.de und bundesliga.com. Gibt es zuerst nur Bewertungen, sucht sie noch einen Tag lang nach den kicker-Noten.</p>
+      <p><b>Videos zum Spiel</b> stehen in bis zu vier Rubriken: <b>Spielzusammenfassung / Highlights</b>, <b>Interviews vom Spiel</b>, <b>Pressekonferenz nach dem Spiel</b> und – falls vorhanden – <b>Pressekonferenz vor dem Spiel</b>. Rubriken ohne Video fehlen (außer der Zusammenfassung).</p>
+      <p><b>Nur frei abrufbar:</b> offizielle Videos, die in Deutschland <b>ohne Login und ohne Abo</b> laufen – YouTube-Videos aus den Kanälen von Sendern, Vereinen und Redaktionen sowie Videoseiten von zdf.de, sportschau.de, ardmediathek.de und bundesliga.com. Seiten mit Login oder Abo (z. B. sport.sky.de, DAZN, RTL+) und Re-Uploads fremder Kanäle werden nie übernommen. Der offizielle Bundesliga-Kanal auf YouTube sperrt seine Videos in Deutschland, deshalb fehlt er.</p>
+      <p><b>Abspielen:</b> Die Zusammenfassung läuft direkt in der Karte. Bei Interviews und Pressekonferenzen aufs Vorschaubild tippen – dann läuft das Video hier (immer nur eines). Steht dort „läuft nur auf YouTube“, hat der Kanal das Einbetten gesperrt (z. B. Sky Sport); ein Tipp öffnet es dann bei YouTube. Ob ein Video eingebettet werden darf, fragt die Integration selbst bei YouTube ab; Videos, die es nicht mehr gibt, verschwinden.</p>
+      <p><b>Video hinzufügen:</b> Link einfügen (z. B. aus „Teilen“ in der YouTube-App), Rubrik wählen, „Hinzufügen“. Titel und Kanal holt die Integration von YouTube – sperrt ein Kanal das Einbetten, nennt YouTube keinen Titel; dann den Titel selbst eintragen. Von dir eingetragene Videos stehen in ihrer Rubrik oben; ein Link, der schon in einer anderen Rubrik steht, wandert in die neue.</p>
+      <p><b>Ausblenden:</b> Passt ein Video nicht (z. B. doch nur mit Abo), darunter auf „Ausblenden“ tippen. Es wird nie wieder vorgeschlagen, und die Suche läuft weiter, solange das Spiel nachbereitet wird.</p>
+      <p><b>Frühere Spiele:</b> Die Knöpfe ganz oben (Datum, Gegner, Ergebnis) zeigen die letzten fünf Spiele mit Noten, Bericht und Videos. Gesucht wird nur für das letzte Spiel – bei früheren kannst du Videos weiterhin selbst hinzufügen.</p>
+      <p><b>Wie lange gesucht wird:</b> bis 3 Tage nach dem Spiel oder bis alles da ist. Die Integration schaut alle 10 Minuten in die offiziellen YouTube-Kanäle (Zusammenfassung, Interviews, Pressekonferenzen); die Claude-Aufgabe sucht bei jedem Lauf (laut Zeitplan in den Einstellungen) Video, Noten, besten Spieler und Spielbericht – zusätzlich auf zdf.de, sportschau.de und bundesliga.com. Gibt es zuerst nur Bewertungen, sucht sie noch einen Tag lang nach den kicker-Noten.</p>
       <p><b>Jetzt suchen</b> (oder „Aktualisieren“ oben): ruft die eigenen Quellen sofort ab und startet die Claude-Aufgabe gleich, wenn noch etwas offen ist – sofern der <b>Sofort-Start</b> in den Einstellungen eingerichtet ist. Unter den Knöpfen oben steht, ob gestartet wurde; die Ergebnisse erscheinen nach ein paar Minuten von selbst. Ist nichts mehr offen, wird nichts gestartet.</p>`);
   }
 
@@ -2619,11 +2712,58 @@ class PebsBvbKarte extends HTMLElement {
       });
       return;
     }
+    if (a === "spiel-waehlen") { this._spielWahl = el.dataset.key; this._spielt = ""; this._render(); return; }
+    if (a === "video-abspielen") { this._spielt = el.dataset.sch || ""; this._render(); return; }
+    if (a === "video-neu") {
+      const ort = el.dataset.ort;
+      this._videoEingabe = { ...(this._videoEingabe || {}), [ort]: { url: "" } };
+      this._render();
+      setTimeout(() => this.shadowRoot.querySelector(`input[data-feld="video-url"][data-ort="${ort}"]`)?.focus(), 0);
+      return;
+    }
+    if (a === "video-neu-zu") {
+      const ein = { ...(this._videoEingabe || {}) };
+      delete ein[el.dataset.ort];
+      this._videoEingabe = ein;
+      this._render();
+      return;
+    }
+    if (a === "video-art") {
+      const ort = el.dataset.ort;
+      this._videoEingabe = { ...(this._videoEingabe || {}), [ort]: { ...((this._videoEingabe || {})[ort] || {}), art: el.dataset.wert } };
+      this._render();
+      return;
+    }
+    if (a === "video-hinzufuegen") {
+      const ort = el.dataset.ort;
+      this._sp.speichern(el, async () => {
+        const ein = (this._videoEingabe || {})[ort] || {};
+        const url = String(ein.url || "").trim();
+        if (!url) return "Bitte einen Link einfügen.";
+        const art = el.dataset.art || ein.art || "zusammenfassung";
+        const daten = { url, art, key: el.dataset.key };
+        if (String(ein.titel || "").trim()) daten.titel = String(ein.titel).trim();
+        const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "video_hinzufuegen", service_data: daten, return_response: true });
+        const w = (r && r.response) || {};
+        const name = (VIDEO_ARTEN[art] || [art])[0];
+        const text = `${w.titel ? `„${w.titel}“` : "Video"}${w.quelle ? ` (${w.quelle})` : ""} steht jetzt bei „${name}“.${w.einbettbar === false ? (youtubeId(url) ? " Der Kanal erlaubt kein Abspielen in der Karte – ein Tipp öffnet es bei YouTube." : " Es öffnet sich als Link.") : ""}`;
+        this._videoMeldung = { ...(this._videoMeldung || {}), [ort]: { text, zeit: Date.now() } };
+        this._videoEingabe = { ...(this._videoEingabe || {}), [ort]: { url: "", titel: "", art } };
+        const aktiv = this.shadowRoot.activeElement;
+        if (aktiv && typeof aktiv.blur === "function" && aktiv.tagName === "INPUT") aktiv.blur();
+        await this._laden();
+        return true;
+      }, { laeuft: "Wird geprüft …", ok: "✓ Eingetragen", fehler: "✗ Nicht eingetragen" });
+      return;
+    }
     if (a === "video-ausblenden") {
       this._sp.speichern(el, async () => {
         if (!window.confirm("Dieses Video nicht mehr anzeigen? Es wird nie wieder vorgeschlagen; die Suche nach einem anderen läuft weiter.")) return null;
-        const daten = el.dataset.key ? { key: el.dataset.key } : {};
+        const daten = {};
+        if (el.dataset.key) daten.key = el.dataset.key;
+        if (el.dataset.url) daten.url = el.dataset.url;
         await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "video_ausblenden", service_data: daten, return_response: true });
+        if (el.dataset.url && this._spielt && this._spielt === (youtubeId(el.dataset.url) ? `yt:${youtubeId(el.dataset.url)}` : el.dataset.url)) this._spielt = "";
         await this._laden();
         return true;
       });
@@ -2687,6 +2827,11 @@ class PebsBvbKarte extends HTMLElement {
     const feld = el.dataset.feld;
     if (feld === "sofort-token" || feld === "sofort-url") {
       this._sofortEingabe = { ...(this._sofortEingabe || {}), [feld === "sofort-token" ? "token" : "url"]: el.value };
+      return;
+    }
+    if (feld === "video-url" || feld === "video-titel") {
+      const ort = el.dataset.ort;
+      this._videoEingabe = { ...(this._videoEingabe || {}), [ort]: { ...((this._videoEingabe || {})[ort] || {}), [feld === "video-url" ? "url" : "titel"]: el.value } };
       return;
     }
     if (feld === "kader-suche") { this._kaderSuche = el.value; this._teilNeu("liste", this._kaderListe()); }
@@ -2838,6 +2983,22 @@ class PebsBvbKarte extends HTMLElement {
       .note.gut { background: color-mix(in srgb, var(--gruen) 20%, transparent); } .note.mittel { background: color-mix(in srgb, var(--gelb) 18%, transparent); } .note.schlecht { background: color-mix(in srgb, var(--rot) 16%, transparent); }
       .video { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; }
       .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+      a.video.vorschau { display: block; color: #fff; text-decoration: none; } .video.vorschau img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .8; }
+      .vorschau-text { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 13px; background: linear-gradient(transparent, rgba(0,0,0,.8)); } .vorschau-text ha-icon { --mdc-icon-size: 22px; color: #ff4e45; flex: none; }
+      .video.vorschau.ohne img { display: none; }
+      .clips { display: flex; flex-direction: column; gap: 8px; }
+      .clip-zeile { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: none; }
+      .clip-bild { position: relative; flex: none; width: 128px; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #000; display: flex; align-items: center; justify-content: center; }
+      .clip-bild img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .clip-bild.ohne img { display: none; } .clip-bild.ohne { background: var(--wash); }
+      .clip-bild ha-icon { position: relative; --mdc-icon-size: 32px; color: #fff; filter: drop-shadow(0 1px 3px rgba(0,0,0,.6)); } .clip-bild.ohne ha-icon { color: var(--ink2); filter: none; }
+      .clip-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13px; } .clip-text b { font-weight: 500; overflow-wrap: anywhere; } .clip-text small { color: var(--ink2); font-size: 11.5px; }
+      .clip-hinweis { color: var(--orange) !important; } .clip-links { margin: 2px 0 0 138px; font-size: 12px; color: var(--ink2); } .clip-links a { color: var(--akzent); }
+      .clip.offen .video-titel small a { color: var(--akzent); }
+      .chips button.chip { font: inherit; font-size: 12px; background: none; cursor: pointer; padding: 3px 10px; border-radius: 12px; }
+      .chips .chip.aktiv { background: var(--akzent); border-color: var(--akzent); color: var(--text-primary-color, #fff); } .chips .chip.aktiv span { color: inherit; }
+      .spielwahl { margin: 2px 0 8px; } .chip .erg-S { color: var(--gruen); font-weight: 700; } .chip .erg-N { color: var(--rot); font-weight: 700; } .chip .erg-U { font-weight: 700; }
+      .video-neu { border: 1px solid var(--rand); border-radius: 12px; padding: 4px 12px 8px; margin: 8px 0; } .video-neu h4 { margin-top: 8px; }
+      @media (max-width: 420px) { .clip-bild { width: 112px; } .clip-links { margin-left: 122px; } }
       .video-titel { font-size: 13px; margin: 6px 0; } .video-link { display: flex; align-items: center; gap: 8px; border: 1px solid var(--rand); border-radius: 12px; padding: 12px; } .video-link ha-icon { --mdc-icon-size: 32px; }
       .kader-kopf { display: flex; justify-content: space-between; font-size: 13px; margin: 6px 0; }
       .transfer { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; } .transfer.sicher { border-left: 4px solid var(--gruen); } .transfer.geruecht { border-left: 4px solid var(--orange); }

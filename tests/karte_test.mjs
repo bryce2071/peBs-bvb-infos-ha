@@ -85,7 +85,10 @@ assert.ok(karte._d, "Daten nicht geladen");
 const html = (teile) => teile.map(([, h]) => h).join("\n");
 const erwartet = {
   spiel: ["Kann ich das Spiel sehen?", "RB Leipzig", "Wo läuft das Spiel?", "So funktioniert"],
-  letztes: ["Ausblenden", "youtube-nocookie.com/embed/BBBBBBBBBBB", "Bester BVB-Spieler", "Noten und Bewertungen", "Serhou Guirassy"],
+  letztes: ["Ausblenden", "youtube-nocookie.com/embed/BBBBBBBBBBB", "Bester BVB-Spieler", "Noten und Bewertungen", "Serhou Guirassy",
+    "Spielzusammenfassung / Highlights", "Interviews vom Spiel", "Pressekonferenz nach dem Spiel", "Pressekonferenz vor dem Spiel",
+    'data-aktion="video-abspielen" data-sch="yt:DDDDDDDDDDD"', "i.ytimg.com/vi/DDDDDDDDDDD/mqdefault.jpg", 'data-url="https://www.youtube.com/watch?v=CCCCCCCCCCC"',
+    'data-aktion="spiel-waehlen" data-key="2026-12-06|schalke"', 'data-aktion="video-neu" data-ort="letztes"', "Frühere Spiele"],
   spielplan: ["Kommende Spiele", "Letzte Ergebnisse"],
   tabellen: ["bvb-zeile", "Champions League"],
   torjaeger: ["Kane"],
@@ -133,10 +136,10 @@ const bald = new Date(Date.now() + 86400000).toISOString();
 ohne._d = { ...ansicht, letztes: { ...ansicht.letztes, video: null, bericht: null, suche_bis: bald } };
 ohne._tab = "letztes";
 let t = html(ohne._inhalt());
-assert.ok(t.includes('data-ort="letztes"') && t.includes("Gesucht wird bis") && t.includes("Noch keine Noten"), "Jetzt suchen");
+assert.ok(t.includes('data-aktion="aktualisieren" data-ort="letztes"') && t.includes("Gesucht wird bis") && t.includes("Noch keine Noten"), "Jetzt suchen");
 ohne._d.letztes.suche_bis = new Date(Date.now() - 60000).toISOString();
 t = html(ohne._inhalt());
-assert.ok(t.includes("Kein offizielles, kostenloses Video") && !t.includes('data-ort="letztes"'), "Suche vorbei");
+assert.ok(t.includes("Kein offizielles, kostenloses Video") && !t.includes('data-aktion="aktualisieren" data-ort="letztes"'), "Suche vorbei");
 // Rückmeldung oben nach dem Drücken und Stand „An“ in den Einstellungen
 ohne._claudeMeldung = { text: "Claude-Recherche gestartet – das Ergebnis erscheint in ein paar Minuten.", grund: "gestartet", link: "https://claude.ai/code/s1", zeit: Date.now() };
 assert.ok(ohne._kopf().includes("Claude-Recherche gestartet") && ohne._kopf().includes("Sitzung ansehen"), "Rückmeldung");
@@ -148,4 +151,58 @@ assert.ok(ohne._kopf().includes("Claude-Recherche vor 2 Min. gestartet"), "läuf
 ohne._tab = "einstellungen";
 t = html(ohne._inhalt());
 assert.ok(t.includes("<b>An</b>") && t.includes("Token entfernen") && t.includes("nachbereitung") && !t.includes("undefined"), "Sofort an");
+// Videos je Spiel: Abspielen, nur auf YouTube, Vorschaubild statt Einbettung, Auswahl früherer Spiele, Video hinzufügen
+const vk = new Karte();
+vk.setConfig({}); vk._hass = hass; vk._uhr = karte._uhr; vk._d = JSON.parse(JSON.stringify(ansicht)); vk._tab = "letztes";
+vk._spielt = "yt:DDDDDDDDDDD";
+t = html(vk._inhalt());
+assert.ok(t.includes("embed/DDDDDDDDDDD?rel=0&autoplay=1") && !t.includes("embed/CCCCCCCCCCC"), "Video abspielen");
+vk._d.letztes.clips.find((c) => c.art === "interview").einbettbar = false;
+vk._d.letztes.video.einbettbar = false;
+t = html(vk._inhalt());
+assert.ok(t.includes("läuft nur auf YouTube") && t.includes('href="https://www.youtube.com/watch?v=DDDDDDDDDDD"') && !t.includes("autoplay=1"), "nur auf YouTube");
+assert.ok(t.includes("i.ytimg.com/vi/BBBBBBBBBBB/hqdefault.jpg") && t.includes("Auf YouTube ansehen") && !t.includes("embed/BBBBBBBBBBB"), "Zusammenfassung ohne Einbettung");
+vk._d.letztes.clips.push({ art: "interview", url: "https://www.zdf.de/sport/stimmen-100.html", titel: "Stimmen", quelle: "ZDF", einbettbar: false, herkunft: "manuell" });
+t = html(vk._inhalt());
+assert.ok(t.includes("öffnet die Videoseite") && t.includes("von dir eingetragen"), "Videoseite als Link");
+vk._spielWahl = "2026-12-06|schalke";
+t = html(vk._inhalt());
+assert.ok(t.includes('class="chip aktiv" data-aktion="spiel-waehlen" data-key="2026-12-06|schalke"') && t.includes("Schalke") && !t.includes("undefined"), "früheres Spiel");
+assert.ok(!t.includes('data-aktion="aktualisieren" data-ort="letztes"') && !t.includes("Interviews vom Spiel</h4>"), "früheres Spiel: keine Suche, keine Videos");
+vk._spielWahl = "";
+vk._videoEingabe = { letztes: { url: "https://youtu.be/xyz" } };
+t = html(vk._inhalt());
+assert.ok(t.includes('data-feld="video-url" data-ort="letztes" value="https://youtu.be/xyz"') && t.includes('class="chip aktiv" data-aktion="video-art" data-ort="letztes" data-wert="interview"') && t.includes('data-art="interview"'), "Formular Video hinzufügen");
+// Klicks: Spiel wählen, Abspielen, Formular, Rubrik, Hinzufügen
+vk.shadowRoot.contains = () => true;
+const klick = (daten) => { const el = new welt.HTMLElement(); el.dataset = daten; vk._aufKlick({ composedPath: () => [el] }); return el; };
+klick({ aktion: "spiel-waehlen", key: "2026-12-06|schalke" });
+assert.equal(vk._gewaehltesSpiel().key, "2026-12-06|schalke");
+klick({ aktion: "spiel-waehlen", key: ansicht.letztes.key });
+klick({ aktion: "video-abspielen", sch: "yt:CCCCCCCCCCC" });
+assert.equal(vk._spielt, "yt:CCCCCCCCCCC");
+klick({ aktion: "video-neu-zu", ort: "letztes" });
+assert.ok(!vk._videoEingabe.letztes);
+klick({ aktion: "video-neu", ort: "letztes" });
+klick({ aktion: "video-art", ort: "letztes", wert: "pk_nach" });
+assert.equal(vk._videoEingabe.letztes.art, "pk_nach");
+vk._videoEingabe.letztes.url = "https://youtu.be/DYg1Iuxww5c?si=x";
+vk._videoEingabe.letztes.titel = "  ";
+klick({ aktion: "video-hinzufuegen", ort: "letztes", key: ansicht.letztes.key, art: "pk_nach" });
+await new Promise((r) => setTimeout(r, 20));
+const neu = aufrufe.find((m) => m.service === "video_hinzufuegen");
+assert.equal(JSON.stringify(neu.service_data), JSON.stringify({ url: "https://youtu.be/DYg1Iuxww5c?si=x", art: "pk_nach", key: ansicht.letztes.key }), "Dienst video_hinzufuegen");
+assert.equal(vk._videoEingabe.letztes.url, "");
+assert.ok(vk._videoMeldung.letztes.text.includes("Pressekonferenz nach dem Spiel"), "Meldung nach dem Hinzufügen");
+// Nächstes Spiel: Pressekonferenz vor dem Spiel (ab 4 Tagen vorher)
+vk._tab = "spiel";
+vk._d.naechstes = { ...ansicht.naechstes, anpfiff: new Date(Date.now() + 2 * 86400000).toISOString(), clips: [] };
+t = html(vk._inhalt());
+assert.ok(t.includes("Pressekonferenz vor dem Spiel") && t.includes("Noch kein Video") && t.includes('data-ort="naechstes"'), "PK vor dem Spiel: Hinweis");
+vk._d.naechstes.clips = [{ art: "pk_vor", url: "https://www.youtube.com/watch?v=EEEEEEEEEEE", titel: "PK vor Leipzig", quelle: "Borussia Dortmund", einbettbar: true, herkunft: "youtube" }];
+vk._videoEingabe = { naechstes: { url: "" } };
+t = html(vk._inhalt());
+assert.ok(t.includes("PK vor Leipzig") && t.includes('data-sch="yt:EEEEEEEEEEE"') && t.includes('data-art="pk_vor"') && !t.includes('data-aktion="video-art"') && !t.includes("undefined"), "PK vor dem Spiel: Video und Formular");
+vk._d.naechstes = { ...ansicht.naechstes, anpfiff: new Date(Date.now() + 9 * 86400000).toISOString(), clips: [] };
+assert.ok(!html(vk._inhalt()).includes("Pressekonferenz vor dem Spiel</h4>"), "PK vor dem Spiel: erst ab 4 Tagen vorher");
 console.log("Karte: alle Reiter ok");

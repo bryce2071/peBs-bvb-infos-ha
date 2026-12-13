@@ -38,13 +38,17 @@ from .const import (
     DIENST_OFFENE_RECHERCHE,
     DIENST_RECHERCHE_SPEICHERN,
     DIENST_VIDEO_AUSBLENDEN,
+    DIENST_VIDEO_HINZUFUEGEN,
     ESPN_LIGEN,
+    LETZTE_SPIELE,
     LIVE_DAUER_MIN,
     LIVE_VORLAUF_MIN,
     MAX_ABGELEHNT,
+    MAX_CLIP_SPIELE,
     NAME,
     NEWS_MAX,
     NEWS_QUELLEN,
+    PK_VOR_TAGE,
     ROUTINE_BETA,
     ROUTINEN_SEITE,
     SIGNAL_NEU,
@@ -56,6 +60,7 @@ from .const import (
     STANDARD_ABOS,
     TAKT,
     VERSION,
+    VIDEO_ARTEN,
     VIDEO_SUCHE_STUNDEN,
 )
 from .quellen import Quellen, QuellenFehler
@@ -96,6 +101,7 @@ def _leer() -> dict[str, Any]:
         "status": {},
         "sofort": {},
         "abgelehnte_videos": [],  # ausgeblendete Videos: [{url, schluessel, key, titel, zeit}]
+        "clips": {},  # weitere Videos je Spiel: {key: [{art, url, titel, quelle, datum, einbettbar, herkunft}]}
     }
 
 
@@ -192,7 +198,7 @@ class BvbKern:
     async def _ausfuehren(self, jetzt: datetime, nur: set[str] | None = None, erzwingen: bool = False) -> bool:
         geaendert = False
         for name, funktion in (("spielplan", self._spielplan), ("news", self._news), ("vergleich", self._vergleich),
-                               ("live", self._live), ("videos", self._videos)):
+                               ("live", self._live), ("videos", self._videos), ("einbettung", self._einbettung)):
             if nur is not None and name not in nur:
                 continue
             if not erzwingen and jetzt < self._faellig.get(name, ANFANG):
@@ -348,19 +354,19 @@ class BvbKern:
         return list(self.daten["recherche"].get("youtube_kanaele") or [])
 
     async def _videos(self, jetzt: datetime) -> bool:
+        """Offizielle YouTube-Kanäle: Zusammenfassung, Interviews und Pressekonferenz nach dem letzten Spiel (bis
+        VIDEO_SUCHE_STUNDEN), Pressekonferenz vor dem nächsten (ab PK_VOR_TAGE Tage vorher)."""
         self._faellig["videos"] = jetzt + timedelta(seconds=ABSTAND_VIDEO)
-        _, letztes = logik.naechstes_und_letztes(self._spiele_vereint(), jetzt)
-        if not letztes:
-            return False
-        anpfiff = logik.zeit(letztes.get("anpfiff"))
-        if not anpfiff or not anpfiff + timedelta(minutes=100) <= jetzt <= anpfiff + timedelta(
-                hours=VIDEO_SUCHE_STUNDEN):
-            return False
-        key = letztes["key"]
-        if self.daten["auto"]["videos"].get(key) or (self.daten["berichte"].get(key) or {}).get("video"):
-            return False
+        naechstes, letztes = logik.naechstes_und_letztes(self._spiele_vereint(), jetzt)
+        ziele: list[tuple[dict[str, Any], bool]] = []  # (Spiel, nach dem Spiel?)
+        anpfiff = logik.zeit((letztes or {}).get("anpfiff"))
+        if anpfiff and anpfiff + timedelta(minutes=100) <= jetzt <= anpfiff + timedelta(hours=VIDEO_SUCHE_STUNDEN):
+            ziele.append((letztes, True))
+        anpfiff = logik.zeit((naechstes or {}).get("anpfiff"))
+        if anpfiff and anpfiff - timedelta(days=PK_VOR_TAGE) <= jetzt < anpfiff:
+            ziele.append((naechstes, False))
         kanaele = self._kanaele()
-        if not kanaele:
+        if not ziele or not kanaele:
             return False
         videos, fehler = [], []
         for k in kanaele:
@@ -372,12 +378,88 @@ class BvbKern:
             self._status("youtube", jetzt, "; ".join(fehler))
             return True
         self._status("youtube", jetzt)
-        treffer = logik.highlight_finden(videos, letztes, self._abgelehnt())
-        if treffer:
-            self.daten["auto"]["videos"][key] = {**treffer, "gefunden": logik.iso(jetzt)}
-            vids = self.daten["auto"]["videos"]
-            for alt in sorted(vids, key=lambda k: vids[k].get("gefunden") or "")[:-10]:
-                vids.pop(alt, None)
+        gesperrt = self._abgelehnt()
+        for spiel, nach in ziele:
+            key = spiel["key"]
+            if nach and not (self.daten["auto"]["videos"].get(key) or (self.daten["berichte"].get(key) or {}).get("video")):
+                # was schon in einer anderen Rubrik steht (z. B. von Hand als Interview eingetragen), nicht noch einmal
+                belegt = gesperrt | {logik.video_schluessel(c.get("url")) for c in self.daten["clips"].get(key) or []}
+                treffer = logik.highlight_finden(videos, spiel, belegt)
+                if treffer:
+                    self.daten["auto"]["videos"][key] = {**treffer, "gefunden": logik.iso(jetzt)}
+                    vids = self.daten["auto"]["videos"]
+                    for alt in sorted(vids, key=lambda k: vids[k].get("gefunden") or "")[:-10]:
+                        vids.pop(alt, None)
+            zus = logik.video_schluessel(((self.daten["berichte"].get(key) or {}).get("video")
+                                          or self.daten["auto"]["videos"].get(key) or {}).get("url"))
+            gefunden = [c for c in logik.clips_finden(videos, spiel, gesperrt, nur_vor=not nach)
+                        if logik.video_schluessel(c["url"]) != zus]
+            if gefunden:
+                self._clips_speichern(key, [{**c, "zeit": logik.iso(jetzt)} for c in gefunden])
+        return True
+
+    # ------------------------------------------------------------ Weitere Videos je Spiel
+
+    def _clips_von(self, key: str) -> list[dict[str, Any]]:
+        gesperrt = self._abgelehnt()
+        return [c for c in self.daten.get("clips", {}).get(key) or []
+                if logik.video_schluessel(c.get("url")) not in gesperrt]
+
+    def _clips_speichern(self, key: str, neu: list[dict[str, Any]]) -> None:
+        """Weitere Videos eines Spiels ergänzen – ohne Ausgeblendete und ohne die Zusammenfassung selbst."""
+        clips = self.daten.setdefault("clips", {})
+        zus = logik.video_schluessel(((self.daten["berichte"].get(key) or {}).get("video")
+                                      or self.daten["auto"]["videos"].get(key) or {}).get("url"))
+        neu = [c for c in neu if not zus or logik.video_schluessel(c.get("url")) != zus]
+        clips[key] = logik.clips_vereinen(clips.get(key), neu, self._abgelehnt())
+        for alt in sorted(clips)[:-MAX_CLIP_SPIELE]:  # Schlüssel beginnen mit dem Datum
+            clips.pop(alt, None)
+
+    def _video_eintraege(self) -> list[dict[str, Any]]:
+        """Alle gespeicherten Videos (Zusammenfassungen und weitere) – für die Prüfung auf Einbettbarkeit."""
+        aus = [b["video"] for b in self.daten["berichte"].values() if isinstance((b or {}).get("video"), dict)]
+        aus += [v for v in self.daten["auto"]["videos"].values() if isinstance(v, dict)]
+        for liste in self.daten.get("clips", {}).values():
+            aus += [c for c in liste or [] if isinstance(c, dict)]
+        return aus
+
+    async def _einbettung(self, jetzt: datetime) -> bool:
+        """Bei YouTube nachsehen, ob sich ein Video einbetten lässt (sonst zeigt die Karte Vorschaubild und Link),
+        und fehlende Titel/Kanäle ergänzen. Videos, die es nicht (mehr) gibt, verschwinden."""
+        self._faellig["einbettung"] = jetzt + timedelta(seconds=ABSTAND_VIDEO)
+        offen = [v for v in self._video_eintraege()
+                 if v.get("einbettbar") is None and logik.youtube_id(v.get("url") or "")][:6]
+        if not offen:
+            return False
+        weg: set[str] = set()
+        for v in offen:
+            try:
+                status, info = await self.quellen.youtube_oembed(logik.youtube_id(v["url"]))
+            except QuellenFehler:
+                continue
+            if status == 200:
+                v["einbettbar"] = True
+                v["titel"] = v.get("titel") or logik.text(info.get("title"), 160)
+                v["quelle"] = v.get("quelle") or logik.text(info.get("author_name"), 60)
+            elif status in (401, 403):
+                v["einbettbar"] = False
+            elif status in (400, 404):
+                sch = logik.video_schluessel(v["url"])
+                if sch not in weg:  # merken, damit die Suche es nicht wieder vorschlägt
+                    weg.add(sch)
+                    liste = [a for a in self.daten.get("abgelehnte_videos") or [] if a.get("schluessel") != sch]
+                    liste.append({"url": v["url"], "schluessel": sch, "key": "", "titel": logik.text(v.get("titel"), 160),
+                                  "zeit": logik.iso(jetzt), "grund": "gibt es nicht (mehr)"})
+                    self.daten["abgelehnte_videos"] = liste[-MAX_ABGELEHNT:]
+        if weg:
+            for b in self.daten["berichte"].values():
+                if logik.video_schluessel(((b or {}).get("video") or {}).get("url")) in weg:
+                    b.pop("video", None)
+            for key in [k for k, v in self.daten["auto"]["videos"].items()
+                        if logik.video_schluessel((v or {}).get("url")) in weg]:
+                self.daten["auto"]["videos"].pop(key, None)
+            for key, liste in self.daten.get("clips", {}).items():
+                self.daten["clips"][key] = [c for c in liste if logik.video_schluessel(c.get("url")) not in weg]
         return True
 
     # ------------------------------------------------------------ Sofort-Start der Claude-Aufgabe
@@ -539,16 +621,23 @@ class BvbKern:
             naechstes["vergleich"] = vg
             naechstes["vergleich_ol"] = auto["vergleiche_ol"].get(str(naechstes.get("gegner_id") or ""))
             naechstes["live"] = auto["live"].get(naechstes["key"])
-        bester = None
-        if letztes:
-            letztes = dict(letztes)
-            bericht = d["berichte"].get(letztes["key"])
-            letztes["bericht"] = bericht
-            letztes["live"] = auto["live"].get(letztes["key"])
-            letztes["video"] = (bericht or {}).get("video") or auto["videos"].get(letztes["key"])
-            letztes["suche_bis"] = logik.nachbereitung_bis(letztes)
-            bester = logik.bester_spieler(bericht)
-            letztes["bester"] = bester
+            naechstes["clips"] = self._clips_von(naechstes["key"])
+        # Letztes Spiel und die davor (zur Auswahl in der Karte), neuestes zuerst
+        gesperrt = self._abgelehnt()
+        letzte_spiele = []
+        for s in reversed([s for s in spiele if s.get("zustand") == "beendet"][-LETZTE_SPIELE:]):
+            e = dict(s)
+            bericht = d["berichte"].get(e["key"])
+            e["bericht"] = bericht
+            e["live"] = auto["live"].get(e["key"])
+            video = (bericht or {}).get("video") or auto["videos"].get(e["key"])
+            e["video"] = video if video and logik.video_schluessel(video.get("url")) not in gesperrt else None
+            e["clips"] = self._clips_von(e["key"])
+            e["suche_bis"] = logik.nachbereitung_bis(e)
+            e["bester"] = logik.bester_spieler(bericht)
+            letzte_spiele.append(e)
+        letztes = letzte_spiele[0] if letzte_spiele else None
+        bester = letztes["bester"] if letztes else None
         trikot = dict(r.get("trikot") or {})
         if bester and letztes:
             trikot["spieler"] = {**bester, "gegner": letztes.get("gegner"), "anpfiff": letztes.get("anpfiff")}
@@ -557,7 +646,8 @@ class BvbKern:
         self.ansicht = {
             "version": VERSION, "zeit": logik.iso(jetzt), "webseite": BVB_WEBSEITE,
             "einstellungen": {"abos": abos, "abo_namen": ABOS, "claude_plan": d["einstellungen"].get("claude_plan")},
-            "spiele": spiele, "naechstes": naechstes, "letztes": letztes,
+            "spiele": spiele, "naechstes": naechstes, "letztes": letztes, "letzte_spiele": letzte_spiele,
+            "video_arten": VIDEO_ARTEN,
             "tabellen": {
                 "bundesliga": {"zeilen": auto["tabelle"], "quelle": "OpenLigaDB",
                                "stand": d["status"].get("openliga", {}).get("ok"), "saison": auto.get("saison")},
@@ -608,34 +698,118 @@ class BvbKern:
             return self._einstellungen(daten)
         if name == DIENST_VIDEO_AUSBLENDEN:
             return self._video_ausblenden(jetzt, daten)
+        if name == DIENST_VIDEO_HINZUFUEGEN:
+            return await self._video_hinzufuegen(jetzt, daten)
         raise ServiceValidationError(f"Unbekannter Dienst {name}")
 
     def _abgelehnt(self) -> set[str]:
         return {a.get("schluessel") for a in self.daten.get("abgelehnte_videos") or [] if a.get("schluessel")}
 
     def _video_ausblenden(self, jetzt: datetime, daten: dict[str, Any]) -> dict[str, Any]:
-        """Video eines Spiels (Standard: das letzte) nicht mehr anzeigen und nie wieder vorschlagen – die Suche läuft
+        """Ein Video nicht mehr anzeigen und nie wieder vorschlagen – ohne url die Zusammenfassung eines Spiels
+        (Standard: das letzte), mit url genau dieses Video (auch Interviews und Pressekonferenzen). Die Suche läuft
         weiter, solange das Spiel nachbereitet wird."""
         key = logik.text(daten.get("key"), 60)
-        if not key:
+        ziel = logik.video_schluessel(daten.get("url")) if logik.text(daten.get("url")) else ""
+        if not key and not ziel:
             _, letztes = logik.naechstes_und_letztes(self._spiele_vereint(), jetzt)
             key = (letztes or {}).get("key") or ""
-        bericht = self.daten["berichte"].get(key) or {}
-        video = bericht.get("video") or self.daten["auto"]["videos"].get(key)
-        if not video or not video.get("url"):
-            raise ServiceValidationError("Zu diesem Spiel wird gerade kein Video angezeigt.")
-        schluessel = logik.video_schluessel(video["url"])
-        liste = [a for a in self.daten.get("abgelehnte_videos") or [] if a.get("schluessel") != schluessel]
-        liste.append({"url": video["url"], "schluessel": schluessel, "key": key, "titel": logik.text(video.get("titel"), 160),
+        clips = self.daten.setdefault("clips", {})
+        schluessel = [key] if key else sorted(set(self.daten["berichte"]) | set(self.daten["auto"]["videos"]) | set(clips))
+        gefunden: tuple[str, dict[str, Any]] | None = None
+        for k in schluessel:
+            for v in ((self.daten["berichte"].get(k) or {}).get("video"), self.daten["auto"]["videos"].get(k),
+                      *(clips.get(k) or [] if ziel else [])):
+                if isinstance(v, dict) and v.get("url") and (not ziel or logik.video_schluessel(v["url"]) == ziel):
+                    gefunden = (k, v)
+                    break
+            if gefunden:
+                break
+        if not gefunden:
+            raise ServiceValidationError("Dieses Video wird gerade nicht angezeigt.")
+        key, video = gefunden
+        sch = logik.video_schluessel(video["url"])
+        liste = [a for a in self.daten.get("abgelehnte_videos") or [] if a.get("schluessel") != sch]
+        liste.append({"url": video["url"], "schluessel": sch, "key": key, "titel": logik.text(video.get("titel"), 160),
                       "zeit": logik.iso(jetzt)})
         self.daten["abgelehnte_videos"] = liste[-MAX_ABGELEHNT:]
-        if bericht.get("video"):
+        bericht = self.daten["berichte"].get(key) or {}
+        if logik.video_schluessel((bericht.get("video") or {}).get("url")) == sch:
             bericht.pop("video", None)
-        self.daten["auto"]["videos"].pop(key, None)
+        if logik.video_schluessel((self.daten["auto"]["videos"].get(key) or {}).get("url")) == sch:
+            self.daten["auto"]["videos"].pop(key, None)
+        if key in clips:
+            clips[key] = [c for c in clips[key] if logik.video_schluessel(c.get("url")) != sch]
         self._faellig["videos"] = jetzt  # gleich weitersuchen
         _LOGGER.info("%s: Video %s ausgeblendet", NAME, video["url"])
         self._fertig()
         return {"ok": True, "key": key, "ausgeblendet": video["url"]}
+
+    async def _video_hinzufuegen(self, jetzt: datetime, daten: dict[str, Any]) -> dict[str, Any]:
+        """Video von Hand zu einem Spiel eintragen (Karte: „Video hinzufügen“). art: zusammenfassung, interview,
+        pk_nach, pk_vor. Ohne key: das letzte Spiel (bei pk_vor das nächste)."""
+        url = logik.video_normal(daten.get("url"))
+        if not url:
+            raise ServiceValidationError("Bitte einen Link eintragen, der mit https:// beginnt.")
+        if not logik.video_erlaubt(url):
+            raise ServiceValidationError("Nur frei abrufbare Videos: YouTube, zdf.de, sportschau.de, ardmediathek.de "
+                                         "oder bundesliga.com – keine Seiten mit Login oder Abo.")
+        art = logik.text(daten.get("art"), 20).lower() or "zusammenfassung"
+        if art not in VIDEO_ARTEN:
+            raise ServiceValidationError(f"art: {', '.join(VIDEO_ARTEN)}")
+        spiele = self._spiele_vereint()
+        key = logik.text(daten.get("key"), 60)
+        if not key:
+            naechstes, letztes = logik.naechstes_und_letztes(spiele, jetzt)
+            key = ((naechstes if art == "pk_vor" else letztes) or {}).get("key") or ""
+        spiel = next((sp for sp in spiele if sp.get("key") == key), None)
+        if not spiel:
+            raise ServiceValidationError("Dieses Spiel gibt es nicht (mehr) im Spielplan.")
+        eintrag: dict[str, Any] = {"url": url, "titel": logik.text(daten.get("titel"), 160),
+                                   "quelle": logik.text(daten.get("quelle"), 60), "datum": "", "einbettbar": None,
+                                   "herkunft": "manuell", "zeit": logik.iso(jetzt)}
+        yid = logik.youtube_id(url)
+        if yid:
+            try:
+                status, info = await self.quellen.youtube_oembed(yid)
+            except QuellenFehler:
+                status, info = 0, {}  # später noch einmal prüfen
+            if status in (400, 404):
+                raise ServiceValidationError("Dieses YouTube-Video gibt es nicht (mehr) – bitte den Link prüfen.")
+            if status == 200:
+                eintrag.update(einbettbar=True, titel=eintrag["titel"] or logik.text(info.get("title"), 160),
+                               quelle=eintrag["quelle"] or logik.text(info.get("author_name"), 60))
+            elif status in (401, 403):
+                eintrag["einbettbar"] = False
+        else:
+            eintrag["einbettbar"] = False  # Videoseiten (zdf.de …) öffnet die Karte als Link
+        sch = logik.video_schluessel(url)
+        self.daten["abgelehnte_videos"] = [a for a in self.daten.get("abgelehnte_videos") or []
+                                           if a.get("schluessel") != sch]
+        # Jedes Video nur an einer Stelle: als Zusammenfassung oder in einer der anderen Rubriken
+        clips = self.daten.setdefault("clips", {})
+        if key in clips:
+            clips[key] = [c for c in clips[key] if logik.video_schluessel(c.get("url")) != sch]
+        if art != "zusammenfassung":
+            b_alt = self.daten["berichte"].get(key) or {}
+            if logik.video_schluessel((b_alt.get("video") or {}).get("url")) == sch:
+                b_alt.pop("video", None)
+            if logik.video_schluessel((self.daten["auto"]["videos"].get(key) or {}).get("url")) == sch:
+                self.daten["auto"]["videos"].pop(key, None)
+        if art == "zusammenfassung":
+            bericht = self.daten["berichte"].get(key)
+            if not bericht:
+                bericht = {"spiel": {"anpfiff": spiel.get("anpfiff"), "gegner": spiel.get("gegner"),
+                                     "wettbewerb": spiel.get("wettbewerb")}, "key": key, "stand": logik.iso(jetzt)}
+                self.daten["berichte"][key] = bericht
+                self.daten["berichte"] = logik.berichte_kuerzen(self.daten["berichte"])
+            bericht["video"] = {k: eintrag[k] for k in ("url", "titel", "quelle", "datum", "einbettbar", "herkunft")}
+        else:
+            self._clips_speichern(key, [{**eintrag, "art": art}])
+        _LOGGER.info("%s: Video %s als %s zu %s eingetragen", NAME, url, art, key)
+        self._fertig()
+        return {"ok": True, "key": key, "art": art, "titel": eintrag["titel"], "quelle": eintrag["quelle"],
+                "einbettbar": eintrag["einbettbar"]}
 
     def _offene(self, jetzt: datetime, alles: bool) -> dict[str, Any]:
         zustand = self._zustand(jetzt)
@@ -683,6 +857,11 @@ class BvbKern:
             "staende": self.daten["recherche_stand"], "trikot": r.get("trikot"),
             "youtube_kanaele": self._kanaele(),
             "abgelehnte_videos": [a.get("url") for a in self.daten.get("abgelehnte_videos") or [] if a.get("url")][-20:],
+            "videos_vorhanden": {
+                "letztes_spiel": sorted({c["art"] for c in self._clips_von(letztes.get("key") or "")}
+                                        | ({"zusammenfassung"} if letztes.get("video") else set())),
+                "naechstes_spiel": sorted({c["art"] for c in self._clips_von(naechstes.get("key") or "")}),
+            },
             "selbst_geholt": "Bundesliga-Spielplan, -Ergebnisse, -Tabelle und -Torschützen (OpenLigaDB), "
                              "Live-Statistik (ESPN), News (Google News, kicker) und Videos der youtube_kanaele holt "
                              "die Integration selbst – nicht recherchieren.",
@@ -736,8 +915,24 @@ class BvbKern:
         if "news_highlights" in bereinigt:
             r["news_highlights"] = {"liste": bereinigt["news_highlights"], "zeit": jetzt_iso}
             gespeichert.append("news_highlights")
+        if bereinigt.get("clips"):
+            nach_key: dict[str, list[dict[str, Any]]] = {}
+            for c in bereinigt["clips"]:
+                key = c["key"]
+                for sp in self._spiele_vereint():
+                    if logik._gleiches_spiel(sp, c["spiel"]):  # noqa: SLF001
+                        key = sp["key"]
+                        break
+                nach_key.setdefault(key, []).append({k: v for k, v in c.items() if k not in ("spiel", "key")}
+                                                    | {"herkunft": "recherche", "zeit": jetzt_iso})
+            for key, liste in nach_key.items():
+                self._clips_speichern(key, liste)
+            gespeichert.append("clips")
         if "spielbericht" in bereinigt:
             b = bereinigt["spielbericht"]
+            zus = logik.video_schluessel((b.get("video") or {}).get("url"))
+            clips_neu = [c | {"herkunft": "recherche", "zeit": jetzt_iso} for c in b.pop("clips", None) or []
+                         if not zus or logik.video_schluessel(c.get("url")) != zus]
             if b.get("video") and logik.video_schluessel(b["video"].get("url")) in self._abgelehnt():
                 fehler.append("spielbericht.video: dieses Video wurde in der Karte ausgeblendet – nicht wieder vorschlagen")
                 b["video"] = None
@@ -748,6 +943,18 @@ class BvbKern:
                     break
             b["key"] = key
             b["stand"] = jetzt_iso
+            if b.get("video"):  # von Hand in eine andere Rubrik gelegt → bleibt dort; sonst gilt die Zusammenfassung
+                sch = logik.video_schluessel(b["video"].get("url"))
+                gleich = [c for c in self.daten["clips"].get(key) or [] if logik.video_schluessel(c.get("url")) == sch]
+                if any(c.get("herkunft") == "manuell" for c in gleich):
+                    fehler.append("spielbericht.video: wurde in der Karte einer anderen Rubrik zugeordnet – nicht als "
+                                  "Zusammenfassung vorschlagen")
+                    b["video"] = None
+                elif gleich:
+                    self.daten["clips"][key] = [c for c in self.daten["clips"][key]
+                                                if logik.video_schluessel(c.get("url")) != sch]
+            if clips_neu:
+                self._clips_speichern(key, clips_neu)
             self.daten["berichte"][key] = logik.bericht_vereinen(self.daten["berichte"].get(key), b)
             self.daten["berichte"] = logik.berichte_kuerzen(self.daten["berichte"])
             gespeichert.append("spielbericht")

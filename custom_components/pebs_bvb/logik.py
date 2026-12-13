@@ -32,6 +32,9 @@ from .const import (
     KICKER_NOTEN_STUNDEN,
     MAX_TRANSFERS,
     NACHBEREITUNG_STUNDEN,
+    CLIP_ARTEN,
+    MAX_CLIPS,
+    PK_VOR_TAGE,
     SOFORT_MAX_STUNDE,
     TAGESRECHERCHE_STUNDEN,
     VIDEO_SEITEN,
@@ -847,16 +850,8 @@ def _bericht(b: Any, fehler: list[str]) -> dict[str, Any] | None:
         if isinstance(st, dict) and text(st.get("name")):
             statistik.append({"name": text(st.get("name"), 40), "bvb": text(st.get("bvb"), 20),
                               "gegner": text(st.get("gegner"), 20), "einheit": ""})
-    video = b.get("video") if isinstance(b.get("video"), dict) else None
-    video_daten = None
-    if video and video_erlaubt(video.get("url")):
-        video_daten = {"url": link(video.get("url"), nur_https=True), "titel": text(video.get("titel"), 160),
-                       "quelle": text(video.get("quelle"), 60), "datum": iso(zeit(video.get("datum"))) or ""}
-    elif video and link(video.get("url"), nur_https=True):
-        fehler.append("spielbericht.video: nur frei abrufbare Seiten (YouTube-Kanal eines Senders oder Vereins, "
-                      "zdf.de, sportschau.de, ardmediathek.de, bundesliga.com) – keine mit Login oder Abo")
-    elif video:
-        fehler.append("spielbericht.video: url muss mit https:// beginnen")
+    video_daten = video_daten_pruefen(b.get("video"), fehler, "spielbericht.video") if b.get("video") else None
+    clips = clips_pruefen(b.get("clips"), fehler, "spielbericht.clips")
     bester = b.get("bester_spieler") if isinstance(b.get("bester_spieler"), dict) else None
     return {
         "spiel": {"anpfiff": iso(anpfiff), "gegner": gegner, "wettbewerb": wettbewerb_name(sp.get("wettbewerb"))},
@@ -865,7 +860,7 @@ def _bericht(b: Any, fehler: list[str]) -> dict[str, Any] | None:
         "noten_quelle": text(b.get("noten_quelle"), 200),
         "bester_spieler": {"name": text(bester.get("name"), 60), "nr": zahl(bester.get("nr")),
                            "grund": text(bester.get("grund"), 200)} if bester and text(bester.get("name")) else None,
-        "video": video_daten, "bericht": text(b.get("bericht"), 1500),
+        "video": video_daten, "clips": clips, "bericht": text(b.get("bericht"), 1500),
         "quellen": [text(q, 200) for q in (b.get("quellen") or [])[:8] if text(q)],
     }
 
@@ -926,6 +921,19 @@ def recherche_pruefen(daten: Any, heute: date) -> tuple[dict[str, Any], list[str
             else:
                 fehler.append(f"youtube_kanaele: ungültige Kanal-ID {k!r}")
         aus["youtube_kanaele"] = kanaele
+    if "clips" in daten:
+        liste = []
+        for c in (daten["clips"] if isinstance(daten["clips"], list) else [])[:12]:
+            sp = c.get("spiel") if isinstance(c, dict) and isinstance(c.get("spiel"), dict) else {}
+            anpfiff, gegner = zeit(sp.get("anpfiff")), text(sp.get("gegner"), 60)
+            if not (anpfiff and gegner):
+                fehler.append("clips: spiel mit anpfiff und gegner nötig")
+                continue
+            for clip in clips_pruefen([c], fehler, "clips"):
+                liste.append({**clip, "spiel": {"anpfiff": iso(anpfiff), "gegner": gegner,
+                                                "wettbewerb": wettbewerb_name(sp.get("wettbewerb"))},
+                              "key": spiel_key(anpfiff, gegner)})
+        aus["clips"] = liste
     if isinstance(daten.get("news_highlights"), list):
         hl = []
         for n in daten["news_highlights"][:10]:
@@ -935,7 +943,7 @@ def recherche_pruefen(daten: Any, heute: date) -> tuple[dict[str, Any], list[str
                            "datum": iso(zeit(n.get("datum"))) or ""})
         aus["news_highlights"] = hl
     unbekannt = set(daten) - {"spiele", "vergleich", "kader", "transfers", "tabellen", "torjaeger", "spielbericht",
-                              "trikot", "youtube_kanaele", "news_highlights"}
+                              "trikot", "youtube_kanaele", "news_highlights", "clips"}
     if unbekannt:
         fehler.append(f"unbekannte Teile ignoriert: {', '.join(sorted(unbekannt))}")
     return aus, fehler
@@ -1111,9 +1119,10 @@ def youtube_lesen(inhalt: str, kanal: str) -> list[dict[str, Any]]:
         vid = e.findtext("yt:videoId", default="", namespaces=_NS)
         titel = text(e.findtext("atom:title", default="", namespaces=_NS), 200)
         if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid or "") and titel:
+            beschreibung = e.findtext("media:group/media:description", default="", namespaces=_NS)
             aus.append({"id": vid, "titel": titel, "url": f"https://www.youtube.com/watch?v={vid}",
                         "datum": iso(zeit(e.findtext("atom:published", default="", namespaces=_NS))) or "",
-                        "quelle": kanal})
+                        "quelle": kanal, "beschreibung": text(beschreibung, 600)})
     return aus
 
 
@@ -1167,6 +1176,123 @@ def video_schluessel(url: Any) -> str:
     u = text(url, 2000)
     yid = youtube_id(u)
     return f"yt:{yid}" if yid else u.split("#")[0].rstrip("/").lower()
+
+
+def video_normal(url: Any) -> str:
+    """YouTube-Links (auch youtu.be/…?si=…) einheitlich als watch?v=…; andere https-Adressen unverändert."""
+    u = link(url, nur_https=True)
+    yid = youtube_id(u) if u else ""
+    return f"https://www.youtube.com/watch?v={yid}" if yid else u
+
+
+def video_daten_pruefen(v: Any, fehler: list[str], feld: str) -> dict[str, Any] | None:
+    """Ein Video aus der Recherche: frei abrufbare Seite, Titel, Quelle, Datum (einbettbar prüft der Kern)."""
+    if not isinstance(v, dict):
+        fehler.append(f"{feld}: Objekt mit url nötig")
+        return None
+    if not link(v.get("url"), nur_https=True):
+        fehler.append(f"{feld}: url muss mit https:// beginnen")
+        return None
+    if not video_erlaubt(v.get("url")):
+        fehler.append(f"{feld}: nur frei abrufbare Seiten (YouTube-Kanal eines Senders oder Vereins, zdf.de, "
+                      "sportschau.de, ardmediathek.de, bundesliga.com) – keine mit Login oder Abo")
+        return None
+    return {"url": video_normal(v.get("url")), "titel": text(v.get("titel"), 160), "quelle": text(v.get("quelle"), 60),
+            "datum": iso(zeit(v.get("datum"))) or ""}
+
+
+def clips_pruefen(liste: Any, fehler: list[str], feld: str) -> list[dict[str, Any]]:
+    """Weitere Videos eines Spiels: Interviews, Pressekonferenz nach bzw. vor dem Spiel."""
+    aus = []
+    for c in (liste if isinstance(liste, list) else [])[:MAX_CLIPS]:
+        art = text((c or {}).get("art") if isinstance(c, dict) else "", 20).lower()
+        if art not in CLIP_ARTEN:
+            fehler.append(f"{feld}: art muss {', '.join(CLIP_ARTEN)} sein")
+            continue
+        v = video_daten_pruefen(c, fehler, feld)
+        if v:
+            aus.append({"art": art, **v})
+    return aus
+
+
+def clips_vereinen(alt: list[dict[str, Any]] | None, neu: list[dict[str, Any]], gesperrt: Any = ()
+                   ) -> list[dict[str, Any]]:
+    """Weitere Videos zusammenführen: gleiche Videos einmal (Neues ergänzt Leeres), Ausgeblendetes nie,
+    höchstens MAX_CLIPS – von Hand Eingetragenes bleibt zuerst erhalten."""
+    gesperrt = set(gesperrt or ())
+    aus: dict[str, dict[str, Any]] = {}
+    for c in [*(alt or []), *(neu or [])]:
+        if not isinstance(c, dict) or not c.get("url"):
+            continue
+        sch = video_schluessel(c["url"])
+        if sch in gesperrt:
+            continue
+        if sch in aus:
+            vorher = aus[sch]
+            aus[sch] = {**c, **{k: v for k, v in vorher.items() if v not in (None, "", [], {})}}
+            if c.get("herkunft") == "manuell":  # von Hand gewählte Rubrik gilt
+                aus[sch]["art"] = c.get("art") or vorher.get("art")
+        else:
+            aus[sch] = dict(c)
+    werte = list(aus.values())
+    werte.sort(key=lambda c: 0 if c.get("herkunft") == "manuell" else 1)
+    return werte[:MAX_CLIPS]
+
+
+_PK_WOERTER = ("pressekonferenz", "press conference", " pk ", "pk:", "pk |", "pk-", "pk vor", "pk nach",
+               "trainer zum spiel", "die trainer")
+_INTERVIEW_WOERTER = ("stimmen", "interview", "reaktion", "mixed zone", "das sagen", "nach dem spiel", "o-töne")
+
+
+def clip_art_raten(titel: str, beschreibung: str, datum: datetime | None, anpfiff: datetime) -> str:
+    """Rubrik eines gefundenen Videos: Pressekonferenz vor/nach dem Spiel oder Interview – sonst "".
+    Zusammenfassungen (Highlights) gehören nicht dazu – die sucht highlight_finden."""
+    t, b = f" {titel} ".lower(), f" {beschreibung} ".lower()
+    if any(w in t for w in _HIGHLIGHT_WOERTER):
+        return ""
+    if any(w in t for w in _PK_WOERTER) or any(w in b for w in ("pressekonferenz", "press conference")):
+        return "pk_vor" if datum and datum < anpfiff else "pk_nach"
+    if datum and datum > anpfiff and (any(w in t for w in _INTERVIEW_WOERTER)
+                                      or any(w in b for w in ("stimmen", "interview", "mixed zone"))):
+        return "interview"
+    return ""
+
+
+def clips_finden(videos: list[dict[str, Any]], spiel: dict[str, Any], abgelehnt: Any = (), nur_vor: bool = False
+                 ) -> list[dict[str, Any]]:
+    """Interviews und Pressekonferenzen zum Spiel in den Videos der offiziellen Kanäle: BVB und Gegner in Titel
+    oder Beschreibung, passende Zeit (vor dem Spiel: bis PK_VOR_TAGE Tage vorher, danach: bis 4 Tage)."""
+    anpfiff = zeit(spiel.get("anpfiff"))
+    if not anpfiff:
+        return []
+    gegner = spiel.get("gegner") or ""
+    g_teile = teile(gegner) - _MEHRDEUTIG or teile(gegner)
+    gesperrt = set(abgelehnt or ())
+    aus: list[dict[str, Any]] = []
+    je_art: dict[str, int] = {}
+    for v in videos:
+        if video_schluessel(v.get("url")) in gesperrt or any(a["url"] == v.get("url") for a in aus):
+            continue
+        titel, beschreibung = v.get("titel") or "", v.get("beschreibung") or ""
+        tl = _grund(f"{titel} {beschreibung}")
+        kanal = _grund(v.get("quelle") or "")
+        bvb = "dortmund" in tl or "bvb" in tl.split() or "dortmund" in kanal or "bvb" in kanal.split()
+        if not bvb or not any(g in tl.split() for g in g_teile):
+            continue
+        veroeff = zeit(v.get("datum"))
+        if not veroeff:
+            continue
+        if nur_vor and not (anpfiff - timedelta(days=PK_VOR_TAGE) <= veroeff < anpfiff):
+            continue
+        if not nur_vor and not (anpfiff - timedelta(days=PK_VOR_TAGE) <= veroeff <= anpfiff + timedelta(days=4)):
+            continue
+        art = clip_art_raten(titel, beschreibung, veroeff, anpfiff)
+        if not art or (nur_vor and art != "pk_vor") or je_art.get(art, 0) >= 2:
+            continue
+        je_art[art] = je_art.get(art, 0) + 1
+        aus.append({"art": art, "url": v["url"], "titel": text(titel, 160), "quelle": v.get("quelle") or "",
+                    "datum": v.get("datum") or "", "herkunft": "youtube"})
+    return aus
 
 
 # ---------------------------------------------------------------- Was soll Claude recherchieren?

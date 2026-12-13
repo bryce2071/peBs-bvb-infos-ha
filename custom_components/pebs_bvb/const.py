@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_bvb"
 NAME = "peBs BVB-Infos"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 SPEICHER_SCHLUESSEL = "pebs_bvb.daten"
 SPEICHER_SOFORT = "pebs_bvb.sofort"  # Token und Adresse der geplanten Aufgabe – getrennt von den Daten
@@ -26,6 +26,7 @@ DIENST_RECHERCHE_SPEICHERN = "recherche_speichern"
 DIENST_AKTUALISIEREN = "aktualisieren"
 DIENST_EINSTELLUNGEN = "einstellungen"
 DIENST_VIDEO_AUSBLENDEN = "video_ausblenden"
+DIENST_VIDEO_HINZUFUEGEN = "video_hinzufuegen"
 NUR_ANTWORT = {DIENST_ANWEISUNG, DIENST_OFFENE_RECHERCHE}
 NUR_ADMIN = {DIENST_RECHERCHE_SPEICHERN, DIENST_EINSTELLUNGEN}
 
@@ -55,6 +56,19 @@ YOUTUBE_RSS = "https://www.youtube.com/feeds/videos.xml?channel_id={kanal}"
 VIDEO_SEITEN = ("youtube.com", "youtu.be", "youtube-nocookie.com", "zdf.de", "sportschau.de", "ardmediathek.de",
                 "bundesliga.com")
 MAX_ABGELEHNT = 60  # ausgeblendete Videos, die nie wieder vorgeschlagen werden
+YOUTUBE_OEMBED = "https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{id}"
+# Videos je Spiel: die Zusammenfassung (eine) und weitere Rubriken (mehrere)
+VIDEO_ARTEN = {
+    "zusammenfassung": "Spielzusammenfassung / Highlights",
+    "interview": "Interviews vom Spiel",
+    "pk_nach": "Pressekonferenz nach dem Spiel",
+    "pk_vor": "Pressekonferenz vor dem Spiel",
+}
+CLIP_ARTEN = ("interview", "pk_nach", "pk_vor")
+MAX_CLIPS = 8  # weitere Videos je Spiel
+MAX_CLIP_SPIELE = 16  # für so viele Spiele werden weitere Videos aufbewahrt
+LETZTE_SPIELE = 5  # zur Auswahl im Reiter „Letztes Spiel“
+PK_VOR_TAGE = 4  # so lange vor dem Anpfiff sucht die Integration die Pressekonferenz
 
 # Routine-Schnittstelle von Claude: geplante Aufgabe sofort starten (Knopf „Aktualisieren“)
 ROUTINE_BETA = "experimental-cc-routine-2026-04-01"

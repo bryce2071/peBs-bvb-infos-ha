@@ -23,10 +23,14 @@ with injuries, transfers and news. German user interface.*
 - **Live:** ab 30 Minuten vor dem Anpfiff jede Minute Stand, Tore, Karten, Wechsel, Statistik und Aufstellung, roter
   LIVE-Streifen auf allen Reitern.
 - **Letztes Spiel:** Ergebnis, Torschützen, Statistik, Aufstellung, **kicker-Noten und Bewertungen** aller
-  BVB-Spieler, bester Spieler, Spielbericht und das **offizielle, kostenlose Video** (DAZN, Sky, Sportschau, ZDF,
-  Prime Video, BVB – nur ohne Login und Abo, nie Uploads von Privatleuten) direkt in der Karte. Gesucht wird **bis 3 Tage
-  nach dem Spiel** oder bis alles da ist; **„Jetzt suchen“** startet die Suche sofort, **„Ausblenden“** verwirft ein
-  unpassendes Video für immer.
+  BVB-Spieler, bester Spieler, Spielbericht und die **offiziellen, kostenlosen Videos** (DAZN, Sky, Sportschau, ZDF,
+  Prime Video, BVB – nur ohne Login und Abo, nie Uploads von Privatleuten) direkt in der Karte, in vier Rubriken:
+  **Spielzusammenfassung / Highlights, Interviews vom Spiel, Pressekonferenz nach dem Spiel, Pressekonferenz vor dem
+  Spiel**. Gesucht wird **bis 3 Tage nach dem Spiel** oder bis alles da ist; **„Jetzt suchen“** startet die Suche
+  sofort, **„Ausblenden“** verwirft ein unpassendes Video für immer, **„Video hinzufügen“** trägt einen Link selbst ein.
+  Die letzten fünf Spiele lassen sich oben auswählen. Videos, deren Kanal das Einbetten sperrt, erscheinen als
+  Vorschaubild mit Link zu YouTube.
+- **Pressekonferenz vor dem Spiel** im Reiter „Nächstes Spiel“ (ab 4 Tagen vorher).
 - **Sofort-Start:** „Aktualisieren“ ruft die eigenen Quellen ab und startet zusätzlich die geplante Claude-Aufgabe,
   wenn etwas offen ist (einmal einen API-Token der Aufgabe in der Karte eintragen).
 - **Trikot oben rechts:** das aktuelle Heimtrikot mit **Name und Rückennummer des besten BVB-Spielers** im letzten
@@ -49,7 +53,8 @@ with injuries, transfers and news. German user interface.*
 | OpenLigaDB (frei, ohne Anmeldung) | Bundesliga-Spielplan, Ergebnisse, Tabelle, Torschützen, Vergleich | 30 min, am Spieltag 5 min |
 | ESPN (frei) | Live-Stand, Ereignisse, Statistik, Aufstellung | während des Spiels jede Minute |
 | Google News, kicker (RSS) | News | 30 min |
-| YouTube (RSS der offiziellen Kanäle) | Video-Zusammenfassung | nach dem Spiel alle 10 min, bis gefunden (höchstens 3 Tage) |
+| YouTube (RSS der offiziellen Kanäle) | Zusammenfassung, Interviews, Pressekonferenzen | nach dem Spiel alle 10 min (höchstens 3 Tage), vor dem Spiel ab 4 Tagen |
+| YouTube (oEmbed) | Darf das Video eingebettet werden? Titel und Kanal | für neue Videos alle 10 min |
 | Claude-Aufgabe (geplant) | Sender und Sendebeginn, CL/Pokal/Testspiele, Kader mit Gesundheit, Transfers, Noten, bester Spieler, Video, CL-Tabelle, Scorer, Trikot | z. B. alle 2 Stunden; tägliche Recherche einmal am Tag, Nachbereitung bis 3 Tage nach dem Spiel; ohne offene Aufgabe endet der Lauf sofort; zusätzlich per „Aktualisieren“ |
 
 Solange die Recherche einen Sender noch nicht bestätigt hat, schätzt die Integration nach den deutschen TV-Rechten
@@ -86,7 +91,8 @@ type: custom:pebs-bvb-karte
 | `pebs_bvb.offene_recherche` | Für die Claude-Aufgabe: was jetzt zu recherchieren ist (tag, tv, nachbereitung) mit Kontext; `alles: true` erzwingt alles |
 | `pebs_bvb.recherche_speichern` | Für die Claude-Aufgabe: Recherche speichern (`daten`: spiele, vergleich, kader, transfers, tabellen, torjaeger, spielbericht, trikot, youtube_kanaele, news_highlights); antwortet mit gespeicherten Teilen und Fehlern |
 | `pebs_bvb.aktualisieren` | OpenLigaDB, ESPN, News und Videos sofort abrufen (`teil`); mit `claude: true` zusätzlich die Claude-Aufgabe starten, wenn etwas offen ist (braucht den Sofort-Start) |
-| `pebs_bvb.video_ausblenden` | Angezeigtes Video eines Spiels (`key`, leer = letztes) nicht mehr zeigen und nie wieder vorschlagen; die Suche läuft weiter |
+| `pebs_bvb.video_ausblenden` | Video nicht mehr zeigen und nie wieder vorschlagen: mit `url` genau dieses (auch Interview oder Pressekonferenz), sonst die Zusammenfassung des Spiels (`key`, leer = letztes); die Suche läuft weiter |
+| `pebs_bvb.video_hinzufuegen` | Frei abrufbares Video (`url`) zu einem Spiel eintragen: `art` zusammenfassung, interview, pk_nach oder pk_vor; `key` leer = letztes Spiel (bei pk_vor das nächste); optional `titel` |
 | `pebs_bvb.einstellungen` | Abos (`free_tv`, `prime`, `sky`, `dazn`, `magenta`, `rtlplus`) und Anzeige des Zeitplans |
 
 ## Sensoren

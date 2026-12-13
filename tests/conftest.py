@@ -155,6 +155,14 @@ YOUTUBE_ATOM = """<?xml version="1.0" encoding="UTF-8"?>
 <published>2026-12-12T18:30:00+00:00</published></entry>
 <entry><yt:videoId>CCCCCCCCCCC</yt:videoId><title>Borussia Dortmund – FC Augsburg: Pressekonferenz</title>
 <published>2026-12-12T19:30:00+00:00</published></entry>
+<entry><yt:videoId>DDDDDDDDDDD</yt:videoId><title>„Wir mussten leiden“ | Borussia Dortmund – FC Augsburg</title>
+<published>2026-12-12T17:45:00+00:00</published>
+<media:group><media:description>Die Stimmen nach dem Spiel von Kovač und Guirassy.</media:description></media:group></entry>
+<entry><yt:videoId>EEEEEEEEEEE</yt:videoId><title>Pressekonferenz vor RB Leipzig</title>
+<published>2026-12-17T12:30:00+00:00</published>
+<media:group><media:description>Borussia Dortmund vor dem Spiel bei RB Leipzig.</media:description></media:group></entry>
+<entry><yt:videoId>FFFFFFFFFFF</yt:videoId><title>BVB-Pressekonferenz vor dem Spiel gegen den FC Augsburg</title>
+<published>2026-12-11T12:00:00+00:00</published></entry>
 </feed>"""
 
 

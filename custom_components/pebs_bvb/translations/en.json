@@ -31,6 +31,14 @@
         "magenta": "MagentaTV",
         "rtlplus": "RTL+"
       }
+    },
+    "video_art": {
+      "options": {
+        "zusammenfassung": "Match summary / highlights",
+        "interview": "Interviews",
+        "pk_nach": "Press conference after the match",
+        "pk_vor": "Press conference before the match"
+      }
     }
   },
   "entity": {
@@ -123,6 +131,32 @@
         "key": {
           "name": "Match",
           "description": "Match key (YYYY-MM-DD|opponent); empty = last match."
+        },
+        "url": {
+          "name": "Video",
+          "description": "Link of exactly this video (also interview or press conference); empty = the summary."
+        }
+      }
+    },
+    "video_hinzufuegen": {
+      "name": "Add video",
+      "description": "Add a freely available video (YouTube, zdf.de, sportschau.de …) to a match: summary, interview or press conference.",
+      "fields": {
+        "url": {
+          "name": "Link",
+          "description": "e.g. a YouTube link (youtu.be/…)"
+        },
+        "art": {
+          "name": "Category",
+          "description": "Match summary, interview, press conference after or before the match."
+        },
+        "key": {
+          "name": "Match",
+          "description": "Match key (YYYY-MM-DD|opponent); empty = last match, for a pre-match press conference the next one."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Optional – otherwise the YouTube title."
         }
       }
     }

@@ -11,7 +11,7 @@ import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import ESPN_URL, OPENLIGA_URL, VERSION, YOUTUBE_RSS
+from .const import ESPN_URL, OPENLIGA_URL, VERSION, YOUTUBE_OEMBED, YOUTUBE_RSS
 
 KOPF = {
     "User-Agent": f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 "
@@ -77,3 +77,18 @@ class Quellen:
 
     async def youtube(self, kanal_id: str) -> str:
         return await self._holen(YOUTUBE_RSS.format(kanal=kanal_id), als_json=False)
+
+    async def youtube_oembed(self, video_id: str) -> tuple[int, dict[str, Any]]:
+        """Titel und Kanal eines YouTube-Videos. Status 200 = einbettbar, 401/403 = Einbetten verboten,
+        404/400 = gibt es nicht. Netzfehler → QuellenFehler."""
+        url = YOUTUBE_OEMBED.format(id=video_id)
+        sitzung = async_get_clientsession(self.hass)
+        try:
+            async with sitzung.get(url, headers=KOPF, timeout=aiohttp.ClientTimeout(total=15)) as antwort:
+                status = int(antwort.status or 0)
+                if status != 200:
+                    return status, {}
+                daten = await antwort.json(content_type=None)
+                return status, daten if isinstance(daten, dict) else {}
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+            raise QuellenFehler(f"YouTube: {type(err).__name__} {err}".strip()) from err

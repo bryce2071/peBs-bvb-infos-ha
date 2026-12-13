@@ -31,6 +31,14 @@
         "magenta": "MagentaTV",
         "rtlplus": "RTL+"
       }
+    },
+    "video_art": {
+      "options": {
+        "zusammenfassung": "Spielzusammenfassung / Highlights",
+        "interview": "Interviews vom Spiel",
+        "pk_nach": "Pressekonferenz nach dem Spiel",
+        "pk_vor": "Pressekonferenz vor dem Spiel"
+      }
     }
   },
   "entity": {
@@ -123,6 +131,32 @@
         "key": {
           "name": "Spiel",
           "description": "Schlüssel des Spiels (JJJJ-MM-TT|gegner); leer = letztes Spiel."
+        },
+        "url": {
+          "name": "Video",
+          "description": "Link genau dieses Videos (auch Interview oder Pressekonferenz); leer = die Zusammenfassung."
+        }
+      }
+    },
+    "video_hinzufuegen": {
+      "name": "Video hinzufügen",
+      "description": "Ein frei abrufbares Video (YouTube, zdf.de, sportschau.de …) zu einem Spiel eintragen: Zusammenfassung, Interview oder Pressekonferenz.",
+      "fields": {
+        "url": {
+          "name": "Link",
+          "description": "z. B. ein YouTube-Link (youtu.be/…)"
+        },
+        "art": {
+          "name": "Rubrik",
+          "description": "Spielzusammenfassung, Interview, Pressekonferenz nach oder vor dem Spiel."
+        },
+        "key": {
+          "name": "Spiel",
+          "description": "Schlüssel des Spiels (JJJJ-MM-TT|gegner); leer = letztes Spiel, bei Pressekonferenz vor dem Spiel das nächste."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Optional – sonst der Titel von YouTube."
         }
       }
     }

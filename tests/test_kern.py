@@ -317,3 +317,102 @@ async def test_video_nur_frei_und_ausblenden(hass):
     await _dienst(hass, "video_ausblenden", {})
     with pytest.raises(ha_attrappe.ServiceValidationError):
         await _dienst(hass, "video_ausblenden", {})
+
+
+def _oembed(video_id: str) -> str:
+    return f"watch%3Fv%3D{video_id}"
+
+
+@pytest.mark.asyncio
+async def test_videos_je_spiel(hass):
+    kern = await _einrichten(hass)
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {
+        "youtube_kanaele": [{"name": "Borussia Dortmund", "id": "UC" + "b" * 22}]}})
+    # Nach dem Spiel: Zusammenfassung, Interviews und Pressekonferenzen aus den offiziellen Kanälen
+    _uhr(12, 19, 45)
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    a = kern.ansicht
+    letztes = a["letztes"]
+    assert letztes["video"]["id"] == "BBBBBBBBBBB"
+    assert {c["url"][-11:]: c["art"] for c in letztes["clips"]} == {
+        "DDDDDDDDDDD": "interview", "CCCCCCCCCCC": "pk_nach", "FFFFFFFFFFF": "pk_vor"}
+    assert [s["key"] for s in a["letzte_spiele"]] == [letztes["key"], "2026-12-06|schalke"]
+    assert a["video_arten"]["interview"] == "Interviews vom Spiel" and a["naechstes"]["clips"] == []
+    # Einbetten erlaubt? Die Integration fragt YouTube selbst: 401 = gesperrt, 404 = gibt es nicht (mehr)
+    seiten = ha_attrappe.SITZUNG.seiten
+    seiten[_oembed("DDDDDDDDDDD")] = (401, "")
+    seiten[_oembed("FFFFFFFFFFF")] = (404, "")
+    seiten[_oembed("ZZZZZZZZZZZ")] = (404, "")
+    seiten[_oembed("PCrIbZhBqN8")] = (401, "")
+    seiten["youtube.com/oembed"] = (200, json.dumps({"title": "Titel von YouTube", "author_name": "Kanal X"}))
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"einbettung"}, erzwingen=True)
+    clips = {c["url"][-11:]: c for c in kern.ansicht["letztes"]["clips"]}
+    assert set(clips) == {"DDDDDDDDDDD", "CCCCCCCCCCC"}
+    assert clips["DDDDDDDDDDD"]["einbettbar"] is False and clips["CCCCCCCCCCC"]["einbettbar"] is True
+    assert kern.ansicht["letztes"]["video"]["einbettbar"] is True
+    # Von Hand: Link aus „Teilen“ (youtu.be …?si=…), Rubrik Interview – kommt nach oben, Titel von YouTube
+    # (Einbetten gesperrt → YouTube nennt auch keinen Titel; den kann man mitgeben)
+    w = await _dienst(hass, "video_hinzufuegen", {"url": "https://youtu.be/PCrIbZhBqN8?si=abc", "art": "interview",
+                                                   "titel": "„Wir mussten leiden“"})
+    assert w["ok"] and w["key"] == "2026-12-12|augsburg" and w["einbettbar"] is False
+    erster = kern.ansicht["letztes"]["clips"][0]
+    assert erster["url"] == "https://www.youtube.com/watch?v=PCrIbZhBqN8" and erster["herkunft"] == "manuell"
+    assert erster["titel"] == "„Wir mussten leiden“" and erster["art"] == "interview"
+    for falsch in ({"url": "https://sport.sky.de/fussball/video/1", "art": "interview"},
+                   {"url": "https://youtu.be/ZZZZZZZZZZZ", "art": "interview"},
+                   {"url": "https://youtu.be/PCrIbZhBqN8", "art": "quatsch"},
+                   {"url": "kein link"}):
+        with pytest.raises(ha_attrappe.ServiceValidationError):
+            await _dienst(hass, "video_hinzufuegen", falsch)
+    # Rubrik wechseln: dasselbe Video steht danach nur an der neuen Stelle
+    await _dienst(hass, "video_hinzufuegen", {"url": "https://www.youtube.com/watch?v=DDDDDDDDDDD", "art": "pk_nach"})
+    treffer = [c for c in kern.ansicht["letztes"]["clips"] if c["url"].endswith("DDDDDDDDDDD")]
+    assert len(treffer) == 1 and treffer[0]["art"] == "pk_nach" and treffer[0]["herkunft"] == "manuell"
+    # Die gefundene Zusammenfassung ist eigentlich ein Interview → die Suche schlägt sie nicht wieder als
+    # Zusammenfassung vor, die Claude-Aufgabe auch nicht
+    await _dienst(hass, "video_hinzufuegen", {"url": "https://youtu.be/BBBBBBBBBBB", "art": "interview"})
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    assert not kern.ansicht["letztes"]["video"]
+    spiel = {"anpfiff": "2026-12-12T15:30:00+01:00", "gegner": "FC Augsburg", "wettbewerb": "Bundesliga"}
+    antwort = await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+        "spiel": spiel, "video": {"url": "https://www.youtube.com/watch?v=BBBBBBBBBBB", "quelle": "BVB"},
+        "clips": [{"art": "interview", "url": "https://youtu.be/HHHHHHHHHHH", "titel": "Stimmen", "quelle": "DAZN"},
+                  {"art": "highlights", "url": "https://youtu.be/IIIIIIIIIII"}]}}})
+    assert any("anderen Rubrik" in f for f in antwort["fehler"]) and any("art muss" in f for f in antwort["fehler"])
+    assert not kern.ansicht["letztes"]["video"]
+    assert any(c["url"].endswith("HHHHHHHHHHH") and c["herkunft"] == "recherche"
+               for c in kern.ansicht["letztes"]["clips"])
+    # Ausblenden mit Link: genau dieses Video, auch aus den weiteren Rubriken; die Suche bringt es nicht zurück
+    w = await _dienst(hass, "video_ausblenden", {"url": "https://www.youtube.com/watch?v=CCCCCCCCCCC"})
+    assert w["ausgeblendet"].endswith("CCCCCCCCCCC")
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    assert not any(c["url"].endswith("CCCCCCCCCCC") for c in kern.ansicht["letztes"]["clips"])
+    # … von Hand wieder eingetragen, gilt es wieder
+    await _dienst(hass, "video_hinzufuegen", {"url": "https://youtu.be/CCCCCCCCCCC", "art": "pk_nach"})
+    assert any(c["url"].endswith("CCCCCCCCCCC") for c in kern.ansicht["letztes"]["clips"])
+    assert not any(x["schluessel"] == "yt:CCCCCCCCCCC" for x in kern.daten["abgelehnte_videos"])
+    # Zusammenfassung zu einem früheren Spiel (Schlüssel) – auch ohne Spielbericht
+    w = await _dienst(hass, "video_hinzufuegen", {"url": "https://youtu.be/_A1kx8McPo8", "art": "zusammenfassung",
+                                                   "key": "2026-12-06|schalke"})
+    frueher = next(s for s in kern.ansicht["letzte_spiele"] if s["key"] == "2026-12-06|schalke")
+    assert frueher["video"]["url"] == "https://www.youtube.com/watch?v=_A1kx8McPo8"
+    assert frueher["video"]["titel"] == "Titel von YouTube" and frueher["video"]["einbettbar"] is True
+    # Pressekonferenz vor dem Spiel: ohne Schlüssel gilt sie fürs nächste Spiel
+    w = await _dienst(hass, "video_hinzufuegen", {"url": "https://youtu.be/GGGGGGGGGGG", "art": "pk_vor"})
+    assert w["key"] == "2026-12-19|leipzig" and kern.ansicht["naechstes"]["clips"][0]["art"] == "pk_vor"
+    offen = await _dienst(hass, "offene_recherche")
+    vorhanden = offen["kontext"]["videos_vorhanden"]
+    assert vorhanden["letztes_spiel"] == ["interview", "pk_nach"] and vorhanden["naechstes_spiel"] == ["pk_vor"]
+    # … und die eigene Suche findet sie ab 4 Tagen vorher in den offiziellen Kanälen
+    _uhr(17, 15, 0)
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    assert [c["url"][-11:] for c in kern.ansicht["naechstes"]["clips"]] == ["GGGGGGGGGGG", "EEEEEEEEEEE"]
+    # Die Claude-Aufgabe kann Videos zu einem Spiel auch ohne Spielbericht schicken (clips)
+    antwort = await _dienst(hass, "recherche_speichern", {"aufgabe": "tv", "daten": {"clips": [
+        {"spiel": {"anpfiff": "2026-12-19T18:30:00+01:00", "gegner": "RB Leipzig", "wettbewerb": "Bundesliga"},
+         "art": "pk_vor", "url": "https://www.sportschau.de/fussball/bundesliga/video-pk-100.html",
+         "titel": "Pressekonferenz", "quelle": "Sportschau"},
+        {"spiel": {"anpfiff": "2026-12-19T18:30:00+01:00", "gegner": "RB Leipzig"},
+         "art": "pk_vor", "url": "https://www.dazn.com/de-DE/video/1"}]}})
+    assert "clips" in antwort["gespeichert"] and any("frei abrufbare" in f for f in antwort["fehler"])
+    assert any(c["quelle"] == "Sportschau" for c in kern.ansicht["naechstes"]["clips"])

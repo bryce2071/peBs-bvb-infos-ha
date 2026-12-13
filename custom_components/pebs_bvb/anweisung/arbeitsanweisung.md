@@ -45,9 +45,11 @@ h) **youtube_kanaele** – nur wenn kontext.youtube_kanaele leer ist: offizielle
 
 i) **news_highlights** – die bis zu 5 wichtigsten BVB-Nachrichten der letzten 48 Stunden: titel, text (1–2 Sätze), link, quelle, datum.
 
+j) **clips** – nur wenn das nächste Spiel höchstens 3 Tage entfernt ist und kontext.videos_vorhanden.naechstes_spiel noch kein pk_vor enthält: die Pressekonferenz vor dem Spiel als Video (meist 1–2 Tage vorher, z. B. YouTube-Kanal von Borussia Dortmund oder eines Senders), gespeichert als `{"clips": [{"spiel": {"anpfiff": "…", "gegner": "…", "wettbewerb": "…"}, "art": "pk_vor", "url": "https://…", "titel": "…", "quelle": "…", "datum": "…"}]}`. Gleiche Regeln wie beim Video in Abschnitt 4. Noch nicht da → weglassen.
+
 ## 3. Aufgabe „tv“
 
-Nur für das Spiel mit dem genannten key (siehe kontext.kommende_spiele): Sender und Sendebeginn wie in 2a prüfen und das eine Spiel speichern: `pebs_bvb.recherche_speichern {"aufgabe": "tv", "daten": {"spiele": [{…}]}}`.
+Nur für das Spiel mit dem genannten key (siehe kontext.kommende_spiele): Sender und Sendebeginn wie in 2a prüfen und das eine Spiel speichern: `pebs_bvb.recherche_speichern {"aufgabe": "tv", "daten": {"spiele": [{…}]}}`. Fehlt noch die Pressekonferenz vor dem Spiel (siehe 2j), sie gleich mitschicken (`clips`).
 
 ## 4. Aufgabe „nachbereitung“
 
@@ -58,7 +60,8 @@ Für das Spiel mit dem genannten key (kontext.letztes_spiel): ergänze, was in f
 - noten: alle eingesetzten BVB-Spieler mit name, nr, note (kicker-Note 1,0–6,0, sobald veröffentlicht), bewertung (0–10, z. B. FotMob oder Sofascore), minuten, tore, vorlagen, text (ein Halbsatz); noten_quelle (z. B. „kicker (Noten), FotMob (Bewertung)“). Sind die kicker-Noten noch nicht da, nur die Bewertungen – die Läufe der nächsten 24 Stunden ergänzen sie. Ist die kicker-Einzelkritik nicht lesbar, darfst du eine seriöse Übersicht nehmen, die die kicker-Noten wiedergibt, und nennst das in noten_quelle,
 - bester_spieler: name, nr, grund (z. B. „kicker: Spieler des Spiels“, „beste Bewertung 8,4“),
 - video: offizielle Zusammenfassung, die in Deutschland **ohne Login und ohne Abo** läuft: ein YouTube-Video aus dem Kanal eines Senders oder Vereins (z. B. ZDFsport, Sportschau, Sky Sport, DAZN, Prime Video Sport, Borussia Dortmund – Kanal geprüft) oder eine Videoseite von zdf.de, sportschau.de, ardmediathek.de oder bundesliga.com; mit url (https), titel, quelle, datum. Nie: Seiten mit Login oder Abo (z. B. sport.sky.de, dazn.com, RTL+, MagentaSport, BILDplus – die Integration lehnt sie ab), den offiziellen Bundesliga-Kanal auf YouTube (in Deutschland gesperrt), Re-Uploads und Mitschnitte von Privatkanälen, Videos aus kontext.abgelehnte_videos (vom Nutzer ausgeblendet). Bei Bundesliga-Spielen gibt es frei abrufbare Zusammenfassungen meist erst ab Montag (Kanäle des ZDF) bzw. ab Dienstag 0 Uhr (bundesliga.com, englischer Kommentar) – vorher lieber nichts. Findest du nichts, lass video weg (der nächste Lauf sucht wieder),
-- bericht: 3–5 Sätze zum Spiel auf Deutsch.
+- bericht: 3–5 Sätze zum Spiel auf Deutsch,
+- clips (nur, was du ohnehin findest – kein Grund, die Nachbereitung offen zu halten): bis zu je 2 weitere Videos mit art `interview` (Stimmen und Interviews nach dem Spiel, z. B. Sky Sport, DAZN, ZDF, BVB) und `pk_nach` (Pressekonferenz nach dem Spiel), je url, titel, quelle, datum. Gleiche Regeln wie beim video; offizielle Kanäle von Sendern, Vereinen und Nachrichtenredaktionen (z. B. WELT, Sportschau) sind erlaubt, Re-Uploads nicht. Was in kontext.videos_vorhanden.letztes_spiel steht, nicht noch einmal.
 Schon Vorhandenes musst du nicht noch einmal schicken; Leeres überschreibt nichts.
 
 ## 5. Regeln für alle Daten

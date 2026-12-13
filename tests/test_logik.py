@@ -267,12 +267,64 @@ def test_news_ohne_shop_und_seiten():
 
 def test_videos():
     videos = logik.youtube_lesen(YOUTUBE_ATOM, "DAZN")
-    assert len(videos) == 3 and videos[1]["url"] == "https://www.youtube.com/watch?v=BBBBBBBBBBB"
+    assert len(videos) == 6 and videos[1]["url"] == "https://www.youtube.com/watch?v=BBBBBBBBBBB"
+    assert videos[3]["beschreibung"].startswith("Die Stimmen nach dem Spiel")
     spiel = {"anpfiff": "2026-12-12T14:30:00+00:00", "gegner": "FC Augsburg"}
     assert logik.highlight_finden(videos, spiel)["id"] == "BBBBBBBBBBB"
     assert logik.highlight_finden(videos, {**spiel, "gegner": "RB Leipzig"}) is None
     assert logik.youtube_id("https://youtu.be/BBBBBBBBBBB") == "BBBBBBBBBBB"
     assert logik.youtube_id("https://www.youtube.com/watch?v=BBBBBBBBBBB&t=3") == "BBBBBBBBBBB"
+
+
+def test_weitere_videos():
+    videos = logik.youtube_lesen(YOUTUBE_ATOM, "DAZN")
+    spiel = {"anpfiff": "2026-12-12T14:30:00+00:00", "gegner": "FC Augsburg"}
+    # Nach dem Spiel: Interview (Stimmen in der Beschreibung), Pressekonferenz nach und vor dem Spiel – keine Highlights
+    gefunden = logik.clips_finden(videos, spiel)
+    assert {c["url"][-11:]: c["art"] for c in gefunden} == {
+        "CCCCCCCCCCC": "pk_nach", "DDDDDDDDDDD": "interview", "FFFFFFFFFFF": "pk_vor"}
+    assert all(c["herkunft"] == "youtube" and c["quelle"] == "DAZN" for c in gefunden)
+    assert not logik.clips_finden(videos, spiel, abgelehnt={"yt:CCCCCCCCCCC", "yt:DDDDDDDDDDD", "yt:FFFFFFFFFFF"})
+    # Vor dem nächsten Spiel nur die Pressekonferenz vor dem Spiel (BVB steht hier nur in der Beschreibung)
+    leipzig = {"anpfiff": "2026-12-19T17:30:00+00:00", "gegner": "RB Leipzig"}
+    assert [c["url"][-11:] for c in logik.clips_finden(videos, leipzig, nur_vor=True)] == ["EEEEEEEEEEE"]
+    # Im BVB-Kanal reicht der Gegner im Titel
+    eigen = [{"titel": "Pressekonferenz vor dem Spiel gegen Leipzig", "url": "https://www.youtube.com/watch?v=KKKKKKKKKKK",
+              "datum": "2026-12-18T12:00:00+00:00", "quelle": "Borussia Dortmund", "beschreibung": ""}]
+    assert logik.clips_finden(eigen, leipzig, nur_vor=True)[0]["art"] == "pk_vor"
+    assert not logik.clips_finden([{**eigen[0], "quelle": "Sky Sport"}], leipzig, nur_vor=True)
+    anpfiff = datetime(2026, 12, 12, 14, 30, tzinfo=UTC)
+    nach, vor = anpfiff + timedelta(hours=3), anpfiff - timedelta(days=1)
+    assert logik.clip_art_raten("Das sagen die Trainer zum Spiel!", "", nach, anpfiff) == "pk_nach"
+    assert logik.clip_art_raten("Pressekonferenz", "", vor, anpfiff) == "pk_vor"
+    assert logik.clip_art_raten("Stimmen zum Spiel", "", nach, anpfiff) == "interview"
+    assert logik.clip_art_raten("Stimmen zum Spiel", "", vor, anpfiff) == ""
+    assert logik.clip_art_raten("Highlights mit Stimmen", "", nach, anpfiff) == ""
+    # Links vereinheitlichen, prüfen und zusammenführen
+    assert logik.video_normal("https://youtu.be/PCrIbZhBqN8?si=5ntkB9eKDgTgwsyt") == "https://www.youtube.com/watch?v=PCrIbZhBqN8"
+    assert logik.video_normal("https://www.zdf.de/sport/a-100.html") == "https://www.zdf.de/sport/a-100.html"
+    assert logik.video_normal("http://youtu.be/PCrIbZhBqN8") == "" and logik.video_normal("quatsch") == ""
+    fehler: list[str] = []
+    geprueft = logik.clips_pruefen([{"art": "interview", "url": "https://youtu.be/PCrIbZhBqN8", "titel": "Stimmen"},
+                                    {"art": "pk_nach", "url": "https://www.rtl.de/video/1"},
+                                    {"art": "tor", "url": "https://youtu.be/PCrIbZhBqN8"}, "kaputt"], fehler, "clips")
+    assert geprueft == [{"art": "interview", "url": "https://www.youtube.com/watch?v=PCrIbZhBqN8", "titel": "Stimmen",
+                         "quelle": "", "datum": ""}]
+    assert len(fehler) == 3
+    alt = [{"art": "interview", "url": "https://www.youtube.com/watch?v=AAAAAAAAAAA", "titel": "Alt", "herkunft": "youtube"}]
+    neu = [{"art": "pk_nach", "url": "https://youtu.be/AAAAAAAAAAA", "titel": "", "herkunft": "manuell"},
+           {"art": "interview", "url": "https://youtu.be/BBBBBBBBBBB", "herkunft": "youtube"},
+           {"art": "interview", "url": "https://youtu.be/CCCCCCCCCCC", "herkunft": "youtube"}]
+    zusammen = logik.clips_vereinen(alt, neu, gesperrt={"yt:CCCCCCCCCCC"})
+    assert [c["url"][-11:] for c in zusammen] == ["AAAAAAAAAAA", "BBBBBBBBBBB"]
+    assert zusammen[0]["art"] == "pk_nach" and zusammen[0]["titel"] == "Alt"
+    # Recherche: weitere Videos im Spielbericht oder ohne Spielbericht (clips mit spiel)
+    bereinigt, fehler = logik.recherche_pruefen({"clips": [
+        {"spiel": {"anpfiff": "2026-12-19T18:30:00+01:00", "gegner": "RB Leipzig"}, "art": "pk_vor",
+         "url": "https://youtu.be/EEEEEEEEEEE"},
+        {"art": "pk_vor", "url": "https://youtu.be/EEEEEEEEEEE"}]}, JETZT.date())
+    assert bereinigt["clips"][0]["key"] == "2026-12-19|leipzig" and len(bereinigt["clips"]) == 1
+    assert fehler == ["clips: spiel mit anpfiff und gegner nötig"]
 
 
 def test_offene_aufgaben():

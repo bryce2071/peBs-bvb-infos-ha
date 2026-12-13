@@ -59,3 +59,31 @@ video_ausblenden:
       example: "2026-12-12|augsburg"
       selector:
         text:
+    url:
+      example: "https://www.youtube.com/watch?v=…"
+      selector:
+        text:
+video_hinzufuegen:
+  fields:
+    url:
+      required: true
+      example: "https://youtu.be/…"
+      selector:
+        text:
+    art:
+      example: interview
+      selector:
+        select:
+          options:
+            - zusammenfassung
+            - interview
+            - pk_nach
+            - pk_vor
+          translation_key: video_art
+    key:
+      example: "2026-12-12|augsburg"
+      selector:
+        text:
+    titel:
+      selector:
+        text:
