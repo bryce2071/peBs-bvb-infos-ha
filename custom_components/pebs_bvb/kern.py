@@ -101,7 +101,11 @@ def _leer() -> dict[str, Any]:
         "status": {},
         "sofort": {},
         "abgelehnte_videos": [],  # ausgeblendete Videos: [{url, schluessel, key, titel, zeit}]
-        "clips": {},  # weitere Videos je Spiel: {key: [{art, url, titel, quelle, datum, einbettbar, herkunft}]}
+        # weitere Videos je Spiel: {key: [{art, url, titel, quelle, datum, einbettbar, herkunft, hinzugefuegt}]}
+        "clips": {},
+        "video_neu": "",  # Zeit der letzten Hinzufügung eines Videos – nur Videos mit genau dieser Zeit sind „NEU“
+        "protokoll": [],  # Läufe der Claude-Aufgabe, neuester zuerst (logik.protokoll_*)
+        "lauf_offen": None,  # der Lauf, der gerade arbeitet (bis zur Abschlussmeldung)
     }
 
 
@@ -155,6 +159,19 @@ class BvbKern:
         gesperrt = self._abgelehnt()
         for key in [k for k, v in auto["videos"].items() if logik.video_schluessel((v or {}).get("url")) in gesperrt]:
             auto["videos"].pop(key, None)
+        # Hinzufügezeit (ab 1.5.0): bei Altbestand aus der Zeit, zu der das Video gefunden bzw. eingetragen wurde –
+        # bei Zusammenfassungen aus der Recherche ist sie nicht bekannt ("")
+        for liste in self.daten.get("clips", {}).values():
+            for c in liste or []:
+                if isinstance(c, dict) and "hinzugefuegt" not in c:
+                    c["hinzugefuegt"] = c.get("zeit") or ""
+        for v in auto["videos"].values():
+            if isinstance(v, dict) and "hinzugefuegt" not in v:
+                v["hinzugefuegt"] = v.get("gefunden") or ""
+        for bericht in self.daten["berichte"].values():
+            video = (bericht or {}).get("video")
+            if isinstance(video, dict) and "hinzugefuegt" not in video:
+                video["hinzugefuegt"] = ""
         if self.daten.get("version") != VERSION:
             auto["vergleiche_ol"] = {}  # direkter Vergleich wird beim nächsten Takt neu geholt
             self.daten["version"] = VERSION
@@ -386,7 +403,8 @@ class BvbKern:
                 belegt = gesperrt | {logik.video_schluessel(c.get("url")) for c in self.daten["clips"].get(key) or []}
                 treffer = logik.highlight_finden(videos, spiel, belegt)
                 if treffer:
-                    self.daten["auto"]["videos"][key] = {**treffer, "gefunden": logik.iso(jetzt)}
+                    self.daten["auto"]["videos"][key] = {**treffer, "gefunden": logik.iso(jetzt),
+                                                         "hinzugefuegt": logik.iso(jetzt)}
                     vids = self.daten["auto"]["videos"]
                     for alt in sorted(vids, key=lambda k: vids[k].get("gefunden") or "")[:-10]:
                         vids.pop(alt, None)
@@ -395,7 +413,8 @@ class BvbKern:
             gefunden = [c for c in logik.clips_finden(videos, spiel, gesperrt, nur_vor=not nach)
                         if logik.video_schluessel(c["url"]) != zus]
             if gefunden:
-                self._clips_speichern(key, [{**c, "zeit": logik.iso(jetzt)} for c in gefunden])
+                self._clips_speichern(key, [{**c, "zeit": logik.iso(jetzt), "hinzugefuegt": logik.iso(jetzt)}
+                                            for c in gefunden])
         return True
 
     # ------------------------------------------------------------ Weitere Videos je Spiel
@@ -406,14 +425,30 @@ class BvbKern:
                 if logik.video_schluessel(c.get("url")) not in gesperrt]
 
     def _clips_speichern(self, key: str, neu: list[dict[str, Any]]) -> None:
-        """Weitere Videos eines Spiels ergänzen – ohne Ausgeblendete und ohne die Zusammenfassung selbst."""
+        """Weitere Videos eines Spiels ergänzen – ohne Ausgeblendete und ohne die Zusammenfassung selbst. Videos, die
+        schon da waren, behalten ihre Hinzufügezeit (die Suche findet sie bei jedem Abruf wieder)."""
         clips = self.daten.setdefault("clips", {})
         zus = logik.video_schluessel(((self.daten["berichte"].get(key) or {}).get("video")
                                       or self.daten["auto"]["videos"].get(key) or {}).get("url"))
         neu = [c for c in neu if not zus or logik.video_schluessel(c.get("url")) != zus]
+        vorher = {logik.video_schluessel(c.get("url")): c for c in clips.get(key) or [] if isinstance(c, dict)}
         clips[key] = logik.clips_vereinen(clips.get(key), neu, self._abgelehnt())
+        for c in clips[key]:
+            alt = vorher.get(logik.video_schluessel(c.get("url")))
+            if alt is not None:
+                c["hinzugefuegt"] = alt.get("hinzugefuegt", alt.get("zeit") or "")
         for alt in sorted(clips)[:-MAX_CLIP_SPIELE]:  # Schlüssel beginnen mit dem Datum
             clips.pop(alt, None)
+
+    def _hinzugefuegt(self, key: str, url: Any, jetzt_iso: str) -> str:
+        """Hinzufügezeit eines Videos, das (neu) zu einem Spiel eingetragen wird: Stand es schon bei diesem Spiel
+        (in einer anderen Rubrik oder als Zusammenfassung), bleibt seine Zeit – sonst jetzt."""
+        sch = logik.video_schluessel(url)
+        for v in [*(self.daten.get("clips", {}).get(key) or []), (self.daten["berichte"].get(key) or {}).get("video"),
+                  self.daten["auto"]["videos"].get(key)]:
+            if isinstance(v, dict) and logik.video_schluessel(v.get("url")) == sch:
+                return v.get("hinzugefuegt", v.get("zeit") or "")
+        return jetzt_iso
 
     def _video_eintraege(self) -> list[dict[str, Any]]:
         """Alle gespeicherten Videos (Zusammenfassungen und weitere) – für die Prüfung auf Einbettbarkeit."""
@@ -583,6 +618,12 @@ class BvbKern:
     def _ansicht_bauen(self) -> None:
         jetzt = dt_util.utcnow()
         d = self.daten
+        # NEU trägt nur, was zuletzt hinzukam (Zeit sinkt nie – auch nicht, wenn das neueste Video ausgeblendet wird)
+        d["video_neu"] = logik.video_neu_zeit(self._video_eintraege(), d.get("video_neu"))
+
+        def mit_neu(v: dict[str, Any]) -> dict[str, Any]:
+            return logik.video_mit_neu(v, d["video_neu"], jetzt)
+
         abos = list(d["einstellungen"].get("abos") or [])
         r = d["recherche"]
         auto = d["auto"]
@@ -621,7 +662,7 @@ class BvbKern:
             naechstes["vergleich"] = vg
             naechstes["vergleich_ol"] = auto["vergleiche_ol"].get(str(naechstes.get("gegner_id") or ""))
             naechstes["live"] = auto["live"].get(naechstes["key"])
-            naechstes["clips"] = self._clips_von(naechstes["key"])
+            naechstes["clips"] = [mit_neu(c) for c in self._clips_von(naechstes["key"])]
         # Letztes Spiel und die davor (zur Auswahl in der Karte), neuestes zuerst
         gesperrt = self._abgelehnt()
         letzte_spiele = []
@@ -631,8 +672,8 @@ class BvbKern:
             e["bericht"] = bericht
             e["live"] = auto["live"].get(e["key"])
             video = (bericht or {}).get("video") or auto["videos"].get(e["key"])
-            e["video"] = video if video and logik.video_schluessel(video.get("url")) not in gesperrt else None
-            e["clips"] = self._clips_von(e["key"])
+            e["video"] = mit_neu(video) if video and logik.video_schluessel(video.get("url")) not in gesperrt else None
+            e["clips"] = [mit_neu(c) for c in self._clips_von(e["key"])]
             e["suche_bis"] = logik.nachbereitung_bis(e)
             e["bester"] = logik.bester_spieler(bericht)
             letzte_spiele.append(e)
@@ -663,7 +704,8 @@ class BvbKern:
             "status": d["status"], "sofort": self._sofort_ansicht(jetzt),
             "recherche": {"stand": d["recherche_stand"], "laeufe": d["laeufe"][:8], "aufgabe_text": self.aufgabe,
                           "letzter_tageslauf": d["letzter_tageslauf"],
-                          "offen": logik.offene_aufgaben(self._zustand(jetzt), jetzt)},
+                          "offen": logik.offene_aufgaben(self._zustand(jetzt), jetzt),
+                          "protokoll": logik.protokoll_ansicht(d.get("protokoll"), d.get("lauf_offen"), jetzt)},
         }
 
     def _zustand(self, jetzt: datetime) -> dict[str, Any]:
@@ -793,6 +835,8 @@ class BvbKern:
             eintrag[feld] = eintrag[feld] or vorher.get(feld) or ""
         if eintrag["einbettbar"] is None and vorher.get("einbettbar") is not None:
             eintrag["einbettbar"] = vorher["einbettbar"]
+        # Nur Umsortieren (stand schon bei diesem Spiel) → die Hinzufügezeit bleibt; sonst ist es jetzt neu
+        eintrag["hinzugefuegt"] = self._hinzugefuegt(key, url, logik.iso(jetzt) or "")
         self.daten["abgelehnte_videos"] = [a for a in self.daten.get("abgelehnte_videos") or []
                                            if a.get("schluessel") != sch]
         # Jedes Video nur an einer Stelle: als Zusammenfassung oder in einer der anderen Rubriken
@@ -812,7 +856,8 @@ class BvbKern:
                                      "wettbewerb": spiel.get("wettbewerb")}, "key": key, "stand": logik.iso(jetzt)}
                 self.daten["berichte"][key] = bericht
                 self.daten["berichte"] = logik.berichte_kuerzen(self.daten["berichte"])
-            bericht["video"] = {k: eintrag[k] for k in ("url", "titel", "quelle", "datum", "einbettbar", "herkunft")}
+            bericht["video"] = {k: eintrag[k] for k in ("url", "titel", "quelle", "datum", "einbettbar", "herkunft",
+                                                         "hinzugefuegt")}
         else:
             self._clips_speichern(key, [{**eintrag, "art": art}])
         _LOGGER.info("%s: Video %s als %s zu %s eingetragen", NAME, url, art, key)
@@ -830,6 +875,10 @@ class BvbKern:
             if letztes and not any(a["art"] == "nachbereitung" for a in aufgaben):
                 aufgaben.append({"art": "nachbereitung", "key": letztes["key"], "fehlt": [],
                                  "grund": f"Spiel gegen {letztes.get('gegner')} nachbereiten"})
+        # Protokoll: hier beginnt ein Lauf der Claude-Aufgabe – oder er endet sofort, weil nichts offen ist
+        self.daten["protokoll"], self.daten["lauf_offen"] = logik.protokoll_beginn(
+            self.daten.get("protokoll"), self.daten.get("lauf_offen"), aufgaben, jetzt)
+        self._fertig()
         return {"jetzt": logik.lokal(jetzt).isoformat(timespec="minutes"), "aufgaben": aufgaben,
                 "kontext": self._kontext(jetzt) if aufgaben else {}}
 
@@ -933,15 +982,16 @@ class BvbKern:
                         key = sp["key"]
                         break
                 nach_key.setdefault(key, []).append({k: v for k, v in c.items() if k not in ("spiel", "key")}
-                                                    | {"herkunft": "recherche", "zeit": jetzt_iso})
+                                                    | {"herkunft": "recherche", "zeit": jetzt_iso,
+                                                       "hinzugefuegt": jetzt_iso})
             for key, liste in nach_key.items():
                 self._clips_speichern(key, liste)
             gespeichert.append("clips")
         if "spielbericht" in bereinigt:
             b = bereinigt["spielbericht"]
             zus = logik.video_schluessel((b.get("video") or {}).get("url"))
-            clips_neu = [c | {"herkunft": "recherche", "zeit": jetzt_iso} for c in b.pop("clips", None) or []
-                         if not zus or logik.video_schluessel(c.get("url")) != zus]
+            clips_neu = [c | {"herkunft": "recherche", "zeit": jetzt_iso, "hinzugefuegt": jetzt_iso}
+                         for c in b.pop("clips", None) or [] if not zus or logik.video_schluessel(c.get("url")) != zus]
             if b.get("video") and logik.video_schluessel(b["video"].get("url")) in self._abgelehnt():
                 fehler.append("spielbericht.video: dieses Video wurde in der Karte ausgeblendet – nicht wieder vorschlagen")
                 b["video"] = None
@@ -953,6 +1003,8 @@ class BvbKern:
             b["key"] = key
             b["stand"] = jetzt_iso
             if b.get("video"):  # von Hand in eine andere Rubrik gelegt → bleibt dort; sonst gilt die Zusammenfassung
+                # Stand es schon beim Spiel (z. B. dasselbe Video noch einmal geschickt), bleibt seine Hinzufügezeit
+                b["video"]["hinzugefuegt"] = self._hinzugefuegt(key, b["video"].get("url"), jetzt_iso or "")
                 sch = logik.video_schluessel(b["video"].get("url"))
                 gleich = [c for c in self.daten["clips"].get(key) or [] if logik.video_schluessel(c.get("url")) == sch]
                 if any(c.get("herkunft") == "manuell" for c in gleich):
@@ -976,6 +1028,12 @@ class BvbKern:
                                             "fehler": fehler[:10], "text": logik.text(lauf.get("text"), 300),
                                             "lauf_fehler": logik.text(lauf.get("fehler"), 300)})
             del self.daten["laeufe"][20:]
+        # Protokoll: sammeln, bis die Abschlussmeldung (lauf) kommt – dann ein Eintrag mit Datum, Uhrzeit, Ergebnis
+        abschluss = daten["lauf"] if isinstance(daten.get("lauf"), dict) else None
+        if aufgabe or abschluss is not None or gespeichert or fehler:
+            self.daten["protokoll"], self.daten["lauf_offen"] = logik.protokoll_speichern(
+                self.daten.get("protokoll"), self.daten.get("lauf_offen"), aufgabe, gespeichert, fehler, abschluss,
+                jetzt)
         if aufgabe in ("tag", "alles") and gespeichert:
             self.daten["letzter_tageslauf"] = jetzt_iso
         self._status("recherche", jetzt, "; ".join(fehler) if fehler and not gespeichert else None)

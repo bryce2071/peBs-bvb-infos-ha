@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_bvb"
 NAME = "peBs BVB-Infos"
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 SPEICHER_SCHLUESSEL = "pebs_bvb.daten"
 SPEICHER_SOFORT = "pebs_bvb.sofort"  # Token und Adresse der geplanten Aufgabe – getrennt von den Daten
@@ -69,6 +69,11 @@ MAX_CLIPS = 8  # weitere Videos je Spiel
 MAX_CLIP_SPIELE = 16  # für so viele Spiele werden weitere Videos aufbewahrt
 LETZTE_SPIELE = 5  # zur Auswahl im Reiter „Letztes Spiel“
 PK_VOR_TAGE = 4  # so lange vor dem Anpfiff sucht die Integration die Pressekonferenz
+VIDEO_NEU_TAGE = 7  # so lange trägt das zuletzt hinzugefügte Video in der Karte „NEU“ (immer nur das neueste)
+
+# Protokoll der Claude-Läufe (Karte: Einstellungen → Claude-Aufgabe, zugeklappt)
+MAX_PROTOKOLL = 50  # Einträge, neuester zuerst
+LAUF_PAUSE_STUNDEN = 2  # so lange ohne Meldung gilt ein Lauf als abgebrochen (ein Lauf dauert sonst Minuten)
 
 # Routine-Schnittstelle von Claude: geplante Aufgabe sofort starten (Knopf „Aktualisieren“)
 ROUTINE_BETA = "experimental-cc-routine-2026-04-01"

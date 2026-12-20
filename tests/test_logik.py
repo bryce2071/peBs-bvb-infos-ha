@@ -431,3 +431,65 @@ def test_video_nur_frei_abrufbar():
                "datum": "2026-12-13T10:00:00+00:00"}]
     assert logik.highlight_finden(videos, spiel)
     assert logik.highlight_finden(videos, spiel, {"yt:abcdefghijk"}) is None
+
+
+def test_video_neu():
+    jetzt = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    alt = {"url": "https://youtu.be/AAAAAAAAAAA", "hinzugefuegt": "2026-12-19T20:00:00+00:00"}
+    neu = {"url": "https://youtu.be/BBBBBBBBBBB", "hinzugefuegt": "2026-12-20T11:00:00+00:00"}
+    gleichzeitig = {"url": "https://youtu.be/CCCCCCCCCCC", "hinzugefuegt": "2026-12-20T11:00:00+00:00"}
+    ohne = {"url": "https://www.zdf.de/x-100.html", "hinzugefuegt": ""}
+    # Die neueste Hinzufügezeit gilt – sie sinkt nie (auch nicht, wenn das neueste Video verschwindet)
+    zeit = logik.video_neu_zeit([alt, neu, gleichzeitig, ohne], "")
+    assert zeit == "2026-12-20T11:00:00+00:00"
+    assert logik.video_neu_zeit([alt], zeit) == zeit and logik.video_neu_zeit([], "") == ""
+    # NEU nur beim zuletzt Hinzugefügten (und allen im selben Moment), die Hinzufügezeit bleibt bei allen
+    markiert = {v["url"].rsplit("/", 1)[-1]: logik.video_mit_neu(v, zeit, jetzt)
+                for v in (alt, neu, gleichzeitig, ohne)}
+    assert markiert["BBBBBBBBBBB"]["neu"] and markiert["CCCCCCCCCCC"]["neu"]
+    assert markiert["BBBBBBBBBBB"]["neu_bis"] == "2026-12-27T11:00:00+00:00"
+    assert not markiert["AAAAAAAAAAA"]["neu"] and markiert["AAAAAAAAAAA"]["hinzugefuegt"] == alt["hinzugefuegt"]
+    assert not markiert["x-100.html"]["neu"] and markiert["x-100.html"]["neu_bis"] == ""
+    assert "neu" not in neu  # Kopie – das gespeicherte Video bleibt unverändert
+    # Höchstens 7 Tage
+    assert not logik.video_mit_neu(neu, zeit, jetzt + timedelta(days=7))["neu"]
+    assert logik.video_mit_neu(neu, zeit, jetzt + timedelta(days=6, hours=22))["neu"]
+
+
+def test_protokoll():
+    t0 = datetime(2026, 12, 20, 12, 41, tzinfo=UTC)
+    offen_aufgaben = [{"art": "nachbereitung", "grund": "Spiel gegen RB Leipzig nachbereiten: noten, video"}]
+    # Lauf beginnt (offene_recherche), speichert zweimal, meldet sich zum Schluss
+    prot, lauf = logik.protokoll_beginn([], None, offen_aufgaben, t0)
+    assert prot == [] and lauf["beginn"] == "2026-12-20T12:41:00+00:00" and lauf["offen"][0].startswith("Spiel gegen")
+    prot, lauf = logik.protokoll_speichern(prot, lauf, "nachbereitung", ["spielbericht"], [], None,
+                                           t0 + timedelta(minutes=3))
+    prot, lauf = logik.protokoll_speichern(prot, lauf, "nachbereitung", ["spielbericht", "clips"],
+                                           ["clips: url muss mit https:// beginnen"], None, t0 + timedelta(minutes=4))
+    zwischen = logik.protokoll_ansicht(prot, lauf, t0 + timedelta(minutes=5))
+    assert zwischen[0]["laeuft"] and not zwischen[0]["abschluss"] and zwischen[0]["teile"] == ["spielbericht", "clips"]
+    prot, lauf = logik.protokoll_speichern(prot, lauf, "nachbereitung", [], [],
+                                           {"text": "Noten und Video gespeichert.", "fehler": ""},
+                                           t0 + timedelta(minutes=6))
+    assert lauf is None and len(prot) == 1
+    e = prot[0]
+    assert e["abschluss"] and e["text"] == "Noten und Video gespeichert." and e["zeit"] == "2026-12-20T12:47:00+00:00"
+    assert e["beginn"] == "2026-12-20T12:41:00+00:00" and e["aufgaben"] == ["nachbereitung"]
+    assert e["teile"] == ["spielbericht", "clips"] and e["probleme"] == ["clips: url muss mit https:// beginnen"]
+    # Läufe ohne offene Aufgabe: ein Eintrag mit Anzahl
+    for stunde in (2, 4, 6):
+        prot, lauf = logik.protokoll_beginn(prot, lauf, [], t0 + timedelta(hours=stunde))
+    assert len(prot) == 2 and prot[0]["leer"] and prot[0]["anzahl"] == 3
+    assert prot[0]["beginn"] == "2026-12-20T14:41:00+00:00" and prot[0]["zeit"] == "2026-12-20T18:41:00+00:00"
+    # Ein Lauf, der sich nicht mehr meldet, kommt nach zwei Stunden ohne Abschluss ins Protokoll
+    prot, lauf = logik.protokoll_beginn(prot, lauf, offen_aufgaben, t0 + timedelta(hours=7))
+    prot, lauf = logik.protokoll_speichern(prot, lauf, "tag", ["kader"], [], None, t0 + timedelta(hours=7, minutes=2))
+    assert not logik.protokoll_ansicht(prot, lauf, t0 + timedelta(hours=10))[0]["laeuft"]
+    prot, lauf = logik.protokoll_beginn(prot, lauf, [], t0 + timedelta(hours=10))
+    assert [x.get("leer", False) for x in prot] == [True, False, True, False]
+    assert not prot[1]["abschluss"] and prot[1]["teile"] == ["kader"] and lauf is None
+    # Höchstens MAX_PROTOKOLL Einträge
+    for i in range(60):
+        prot, lauf = logik.protokoll_speichern(prot, lauf, "tv", [], [], {"text": f"Lauf {i}"},
+                                               t0 + timedelta(days=1, minutes=i))
+    assert len(prot) == 50 and prot[0]["text"] == "Lauf 59"

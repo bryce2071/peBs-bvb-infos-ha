@@ -4,13 +4,14 @@
  * Spiels), Letztes Spiel (Ergebnis, Tore, Statistik, Noten und Bewertungen, bester Spieler, offizielles Video),
  * Spielplan, Tabellen (Bundesliga, Champions League), Torjäger (Liga und nur BVB, Tore und Scorer), Kader (mit
  * Gesundheitszustand), Transfers (fix und Gerüchte), News (BVB offiziell, kicker, alle Medien), Einstellungen (Abos,
- * Quellen, Claude-Aufgabe). Oben rechts das aktuelle Trikot mit Name und Nummer des besten BVB-Spielers im letzten
- * Spiel, daneben der Link zu bvb.de.
+ * Quellen, Claude-Aufgabe mit zugeklapptem Protokoll der Läufe). Über jedem Video steht, wann es hinzukam; das zuletzt
+ * hinzugefügte trägt bis zu 7 Tage „NEU“. Oben rechts das aktuelle Trikot mit Name und Nummer des besten BVB-Spielers
+ * im letzten Spiel, daneben der Link zu bvb.de.
  * Daten über den Websocket-Befehl pebs_bvb/daten, Änderungen über pebs_bvb/abonnieren, Aktionen über die Dienste
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -65,6 +66,12 @@ const VIDEO_ARTEN = {
   pk_nach: ["Pressekonferenz nach dem Spiel", "mdi:account-voice"],
   pk_vor: ["Pressekonferenz vor dem Spiel", "mdi:account-voice"],
 };
+// Protokoll der Claude-Läufe: Aufgaben und gespeicherte Teile in Worten
+const PROTOKOLL_AUFGABEN = { tag: "Tägliche Recherche", tv: "Sender prüfen", nachbereitung: "Nachbereitung", alles: "Alles neu" };
+const PROTOKOLL_TEILE = {
+  spiele: "Spiele", vergleich: "Vergleich", kader: "Kader", transfers: "Transfers", tabellen: "Tabellen", torjaeger: "Torjäger",
+  trikot: "Trikot", youtube_kanaele: "YouTube-Kanäle", news_highlights: "News", clips: "Videos", spielbericht: "Spielbericht",
+};
 const kurzName = (name) => String(name || "").replace(/^(1\.\s*)?(FC|SC|SV|VfB|VfL|TSG|FSV|RB|BV|SpVgg|FK|AC|AS)\s+/i, "").replace(/\s+(04|05|07|09|1899|1846)$/, "");
 
 /* Zeiten immer in der Zeitzone von Home Assistant anzeigen */
@@ -85,6 +92,8 @@ class Uhr {
   uhrzeit(iso) { const t = this.teile(iso); return t ? `${t.hour}:${t.minute}` : ""; }
   kurz(iso) { const t = this.teile(iso); return t ? `${t.weekday.replace(".", "")} ${t.day}.${t.month}.` : ""; }
   kurzJahr(iso) { const t = this.teile(iso); return t ? `${t.day}.${t.month}.${t.year}` : ""; }
+  /* „So 20.12.2026, 13:41“ – fester Zeitpunkt (ändert sich beim Neuzeichnen nicht, Videos laufen weiter) */
+  datumZeit(iso) { const t = this.teile(iso); return t ? `${t.weekday.replace(".", "")} ${t.day}.${t.month}.${t.year}, ${t.hour}:${t.minute}` : ""; }
   lang(iso) {
     const d = new Date(iso);
     return isNaN(d) ? "" : this._fmt("lang", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(d);
@@ -2286,9 +2295,11 @@ class PebsBvbKarte extends HTMLElement {
     this._newsSuche = "";
     this._newsAnzahl = 30;
     this._auf = new Set();
+    this._offen = new Set(); // aufgeklappte Bereiche mit data-offen (z. B. das Protokoll) bleiben beim Neuzeichnen offen
     this._abos = null;
     this._teile = {};
     this._gebaut = false;
+    this.shadowRoot.addEventListener("toggle", (e) => this._aufToggle(e), true); // „toggle“ steigt nicht auf
     this.shadowRoot.addEventListener("click", (e) => this._aufKlick(e));
     this.shadowRoot.addEventListener("input", (e) => this._aufEingabe(e));
     this.shadowRoot.addEventListener("change", (e) => this._aufEingabe(e));
@@ -2634,7 +2645,7 @@ class PebsBvbKarte extends HTMLElement {
       <p><b>Ort und Land</b> kommen aus OpenLigaDB bzw. der Recherche, die Anstoßzeit in der Bundesliga direkt von OpenLigaDB (ändert sich, sobald die DFL ein Spiel neu ansetzt).</p>
       <p><b>Live:</b> Ab 30 Minuten vor dem Anpfiff holt die Integration jede Minute Stand, Tore, Karten, Wechsel, Statistik und Aufstellung (ESPN). Oben erscheint dann auf allen Reitern ein roter LIVE-Streifen.</p>
       <p><b>Direkter Vergleich:</b> Bilanz und letzte Duelle über alle Wettbewerbe aus der Recherche; solange die fehlt, die Bundesliga-Duelle aus OpenLigaDB.</p>
-      <p><b>Pressekonferenz vor dem Spiel:</b> Ab 4 Tagen vor dem Spiel sucht die Integration alle 10 Minuten in den offiziellen YouTube-Kanälen danach, die Claude-Aufgabe ab 3 Tagen bei der täglichen Recherche – meist erscheint sie 1–2 Tage vorher. Aufs Vorschaubild tippen, dann läuft sie hier. Mit <b>Video hinzufügen</b> kannst du einen Link (z. B. aus „Teilen“ in der YouTube-App) selbst eintragen; <b>Ausblenden</b> entfernt ein unpassendes Video für immer.</p>
+      <p><b>Pressekonferenz vor dem Spiel:</b> Ab 4 Tagen vor dem Spiel sucht die Integration alle 10 Minuten in den offiziellen YouTube-Kanälen danach, die Claude-Aufgabe ab 3 Tagen bei der täglichen Recherche – meist erscheint sie 1–2 Tage vorher. Aufs Vorschaubild tippen, dann läuft sie hier. Mit <b>Video hinzufügen</b> kannst du einen Link (z. B. aus „Teilen“ in der YouTube-App) selbst eintragen; <b>Ausblenden</b> entfernt ein unpassendes Video für immer. Über jedem Video steht, wann es dazukam; das zuletzt hinzugefügte trägt bis zu 7 Tage lang ein <b>NEU</b>.</p>
       <p>Mit <b>Kopieren, Teilen, Als Aufgabe</b> kannst du das Spiel weitergeben – „Als Aufgabe“ legt in peBs Familienaufgaben einen Termin zum Schauen an.</p>`);
   }
 
@@ -2714,18 +2725,30 @@ class PebsBvbKarte extends HTMLElement {
       return `${kopf}${this._leer("mdi:movie-search-outline", `Noch kein offizielles, kostenloses Video zu diesem Spiel. Gesucht wird bis ${esc(this._sucheBis(l))}: ${wege}.${bundesliga}`)}${this._jetztSuchen()}`;
     }
     const id = youtubeId(v.url);
+    const oben = kopf + this._videoZeit(v);
     const titel = `<div class="video-titel"><b>${esc(v.titel || "Zusammenfassung")}</b><br><small>${esc(v.quelle || "")}${v.datum ? ` · ${esc(this._uhr.vor(v.datum))}` : ""} · <a href="${esc(v.url)}" target="_blank" rel="noopener">öffnen ↗</a> · ${this._ausblendenKnopf(l.key, v.url)}</small></div>`;
     if (id && v.einbettbar !== false) {
-      return `${kopf}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${titel}`;
+      return `${oben}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${titel}`;
     }
     if (id) {
-      return `${kopf}<a class="video vorschau" href="${esc(v.url)}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" loading="lazy" data-ersatz=".vorschau"><span class="vorschau-text"><ha-icon icon="mdi:youtube"></ha-icon>Auf YouTube ansehen – der Kanal erlaubt kein Abspielen in der Karte</span></a>${titel}`;
+      return `${oben}<a class="video vorschau" href="${esc(v.url)}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" loading="lazy" data-ersatz=".vorschau"><span class="vorschau-text"><ha-icon icon="mdi:youtube"></ha-icon>Auf YouTube ansehen – der Kanal erlaubt kein Abspielen in der Karte</span></a>${titel}`;
     }
-    return `${kopf}<a class="video-link" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
+    return `${oben}<a class="video-link" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
   }
 
   _ausblendenKnopf(key, url) {
     return `<button type="button" class="textknopf" data-aktion="video-ausblenden" data-key="${esc(key || "")}" data-url="${esc(url || "")}" title="Dieses Video nicht mehr anzeigen und nie wieder vorschlagen (z. B. weil es ein Abo braucht oder nicht passt)">Ausblenden</button>`;
+  }
+
+  /* Über jedem Video: wann es hinzukam (Datum und Uhrzeit, bleibt immer stehen) und „NEU“ – nur beim zuletzt
+     hinzugefügten Video, höchstens 7 Tage (neu_bis); kommt ein neueres dazu, trägt nur noch das die Markierung */
+  _videoZeit(v) {
+    if (!v) return "";
+    const bis = v.neu_bis ? Date.parse(v.neu_bis) : NaN;
+    const neu = !!v.neu && (isNaN(bis) || Date.now() < bis);
+    const wann = v.hinzugefuegt ? this._uhr.datumZeit(v.hinzugefuegt) : "";
+    if (!neu && !wann) return "";
+    return `<div class="video-zeit">${neu ? `<span class="neu-marke" title="Zuletzt hinzugefügtes Video">NEU</span>` : ""}${wann ? `<ha-icon icon="mdi:calendar-plus"></ha-icon><span>Hinzugefügt ${esc(wann)} Uhr</span>` : ""}</div>`;
   }
 
   /* Weitere Videos eines Spiels: je Rubrik ein eigener Bereich, damit ein laufendes Video weiterläuft */
@@ -2741,7 +2764,7 @@ class PebsBvbKarte extends HTMLElement {
     const titel = esc(c.titel || "Video");
     const unter = [c.quelle ? esc(c.quelle) : "", c.datum ? esc(this._uhr.vor(c.datum)) : "", c.herkunft === "manuell" ? "von dir eingetragen" : ""].filter(Boolean).join(" · ");
     if (id && c.einbettbar !== false && this._spielt === sch) {
-      return `<div class="clip offen"><div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&autoplay=1" title="${titel}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+      return `<div class="clip offen">${this._videoZeit(c)}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&autoplay=1" title="${titel}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
         <div class="video-titel"><b>${titel}</b><br><small>${unter ? `${unter} · ` : ""}<a href="${esc(c.url)}" target="_blank" rel="noopener">öffnen ↗</a> · ${this._ausblendenKnopf(key, c.url)}</small></div></div>`;
     }
     const nurYoutube = id && c.einbettbar === false;
@@ -2751,7 +2774,7 @@ class PebsBvbKarte extends HTMLElement {
     const haupt = id && !nurYoutube
       ? `<button type="button" class="clip-zeile" data-aktion="video-abspielen" data-sch="${esc(sch)}" title="Hier abspielen">${bild}${text}</button>`
       : `<a class="clip-zeile" href="${esc(c.url)}" target="_blank" rel="noopener" title="Öffnen bei ${esc(c.quelle || "der Quelle")}">${bild}${text}</a>`;
-    return `<div class="clip">${haupt}<div class="clip-links"><small>${id && !nurYoutube ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">auf YouTube ↗</a> · ` : ""}${this._ausblendenKnopf(key, c.url)}</small></div></div>`;
+    return `<div class="clip">${this._videoZeit(c)}${haupt}<div class="clip-links"><small>${id && !nurYoutube ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">auf YouTube ↗</a> · ` : ""}${this._ausblendenKnopf(key, c.url)}</small></div></div>`;
   }
 
   /* Video von Hand eintragen: Link und Rubrik (beim nächsten Spiel nur die Pressekonferenz vor dem Spiel) */
@@ -2795,6 +2818,7 @@ class PebsBvbKarte extends HTMLElement {
       <p><b>Nur frei abrufbar:</b> offizielle Videos, die in Deutschland <b>ohne Login und ohne Abo</b> laufen – YouTube-Videos aus den Kanälen von Sendern, Vereinen und Redaktionen sowie Videoseiten von zdf.de, sportschau.de, ardmediathek.de und bundesliga.com. Seiten mit Login oder Abo (z. B. sport.sky.de, DAZN, RTL+) und Re-Uploads fremder Kanäle werden nie übernommen. Der offizielle Bundesliga-Kanal auf YouTube sperrt seine Videos in Deutschland, deshalb fehlt er.</p>
       <p><b>Abspielen:</b> Die Zusammenfassung läuft direkt in der Karte. Bei Interviews und Pressekonferenzen aufs Vorschaubild tippen – dann läuft das Video hier (immer nur eines). Steht dort „läuft nur auf YouTube“, hat der Kanal das Einbetten gesperrt (z. B. Sky Sport); ein Tipp öffnet es dann bei YouTube. Ob ein Video eingebettet werden darf, fragt die Integration selbst bei YouTube ab; Videos, die es nicht mehr gibt, verschwinden.</p>
       <p><b>Video hinzufügen:</b> Link einfügen (z. B. aus „Teilen“ in der YouTube-App), Rubrik wählen, „Hinzufügen“. Titel und Kanal holt die Integration von YouTube – sperrt ein Kanal das Einbetten, nennt YouTube keinen Titel; dann den Titel selbst eintragen. Von dir eingetragene Videos stehen in ihrer Rubrik oben; ein Link, der schon in einer anderen Rubrik steht, wandert in die neue.</p>
+      <p><b>Hinzugefügt und NEU (neu in 1.5):</b> Über jedem Video stehen Datum und Uhrzeit, wann es hier dazukam – das bleibt immer stehen. Das zuletzt hinzugefügte Video trägt außerdem ein gelbes <b>NEU</b>, höchstens 7 Tage lang. Kommt ein weiteres Video dazu (bei welchem Spiel auch immer), verschwindet das NEU bei allen anderen, und nur das neue trägt es; kommen mehrere im selben Moment dazu, tragen alle das NEU. Wird ein Video nur in eine andere Rubrik verschoben, bleibt seine Zeit. Bei manchen Zusammenfassungen aus der Zeit vor Version 1.5 ist die Zeit nicht bekannt – dort steht nichts.</p>
       <p><b>Ausblenden:</b> Passt ein Video nicht (z. B. doch nur mit Abo), darunter auf „Ausblenden“ tippen. Es wird nie wieder vorgeschlagen, und die Suche läuft weiter, solange das Spiel nachbereitet wird.</p>
       <p><b>Frühere Spiele:</b> Die Knöpfe ganz oben (Datum, Gegner, Ergebnis) zeigen die letzten fünf Spiele mit Noten, Bericht und Videos. Gesucht wird nur für das letzte Spiel – bei früheren kannst du Videos weiterhin selbst hinzufügen.</p>
       <p><b>Wie lange gesucht wird:</b> bis 3 Tage nach dem Spiel oder bis alles da ist. Die Integration schaut alle 10 Minuten in die offiziellen YouTube-Kanäle (Zusammenfassung, Interviews, Pressekonferenzen); die Claude-Aufgabe sucht bei jedem Lauf (laut Zeitplan in den Einstellungen) Video, Noten, besten Spieler und Spielbericht – zusätzlich auf zdf.de, sportschau.de und bundesliga.com. Gibt es zuerst nur Bewertungen, sucht sie noch einen Tag lang nach den kicker-Noten.</p>
@@ -3003,12 +3027,10 @@ class PebsBvbKarte extends HTMLElement {
       return `<tr><td>${esc(name)}</td><td>${s.fehler ? `<span class="rot">✗ ${esc(s.fehler)}</span><br><small>${esc(this._uhr.vor(s.fehler_zeit))}${s.ok ? ` · zuletzt ok ${esc(this._uhr.vor(s.ok))}` : ""}</small>` : `<span class="gruen">✓</span> <small>${esc(this._uhr.vor(s.ok))}${s.hinweis ? ` · ${esc(s.hinweis)}` : ""}</small>`}</td></tr>`;
     }).join("");
     const r = d.recherche || {};
-    const laeufe = (r.laeufe || []).map((l) => `<tr><td><small>${esc(this._uhr.kurz(l.zeit))} ${esc(this._uhr.uhrzeit(l.zeit))}</small></td><td>${esc(l.aufgabe || "–")}</td><td><small>${esc((l.teile || []).join(", ") || l.text || "")}${(l.fehler || []).length || l.lauf_fehler ? `<br><span class="rot">${esc([...(l.fehler || []), l.lauf_fehler].filter(Boolean).join(" · "))}</span>` : ""}</small></td></tr>`).join("");
     const offen = (r.offen || []).map((a) => `<li>${esc(a.grund)}</li>`).join("");
     const claude = `<h4><ha-icon icon="mdi:robot-outline"></ha-icon>Claude-Aufgabe (Recherche)</h4>
-      <div class="hinweis-box"><ha-icon icon="mdi:calendar-sync"></ha-icon><div>${e.claude_plan ? `Läuft ${esc(e.claude_plan)}.` : "Zeitplan unbekannt."} Letzte tägliche Recherche: <b>${r.letzter_tageslauf ? esc(this._uhr.vor(r.letzter_tageslauf)) : "noch nie"}</b>.${offen ? `<br>Beim nächsten Lauf offen:<ul>${offen}</ul>` : "<br>Gerade ist nichts offen – Läufe ohne Aufgabe enden sofort."}</div></div>
-      ${laeufe ? `<div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Wann</th><th>Aufgabe</th><th>Gespeichert</th></tr></thead><tbody>${laeufe}</tbody></table></div>` : ""}
-      <details class="erkl"><summary><ha-icon icon="mdi:text-box-outline"></ha-icon><span>Kurzer Text für die geplante Claude-Aufgabe</span></summary><div class="erkl-text"><p>Diesen Text braucht die Aufgabe nur einmal – die ausführliche Arbeitsanweisung kommt mit jedem Update der Integration (Dienst pebs_bvb.anweisung).</p><pre class="vorlage">${esc(r.aufgabe_text || "")}</pre><button type="button" class="knopf flach klein" data-aktion="kopieren-aufgabe"><ha-icon icon="mdi:content-copy"></ha-icon><span>Kopieren</span></button></div></details>`;
+      <div class="hinweis-box"><ha-icon icon="mdi:calendar-sync"></ha-icon><div>${e.claude_plan ? `Läuft ${esc(e.claude_plan)}.` : "Zeitplan unbekannt."} Letzte tägliche Recherche: <b>${r.letzter_tageslauf ? esc(this._uhr.vor(r.letzter_tageslauf)) : "noch nie"}</b>.${offen ? `<br>Beim nächsten Lauf offen:<ul>${offen}</ul>` : "<br>Gerade ist nichts offen – Läufe ohne Aufgabe enden sofort."}</div></div>`;
+    const claudeText = `<details class="erkl"><summary><ha-icon icon="mdi:text-box-outline"></ha-icon><span>Kurzer Text für die geplante Claude-Aufgabe</span></summary><div class="erkl-text"><p>Diesen Text braucht die Aufgabe nur einmal – die ausführliche Arbeitsanweisung kommt mit jedem Update der Integration (Dienst pebs_bvb.anweisung).</p><pre class="vorlage">${esc(r.aufgabe_text || "")}</pre><button type="button" class="knopf flach klein" data-aktion="kopieren-aufgabe"><ha-icon icon="mdi:content-copy"></ha-icon><span>Kopieren</span></button></div></details>`;
     const so = d.sofort || {};
     const ein = this._sofortEingabe || {};
     const startInfo = so.letzter_start ? `<br><small>Letzter Sofort-Start ${esc(this._uhr.vor(so.letzter_start))}${(so.letzte_aufgaben || []).length ? ` (${esc(so.letzte_aufgaben.join(", "))})` : ""}${linkOk(so.session_url) ? ` · <a href="${esc(so.session_url)}" target="_blank" rel="noopener">Sitzung ansehen ↗</a>` : ""}</small>` : "";
@@ -3024,7 +3046,36 @@ class PebsBvbKarte extends HTMLElement {
       <div class="knoepfe"><button type="button" class="knopf" data-aktion="sofort-speichern"><ha-icon icon="mdi:content-save-outline"></ha-icon><span>Speichern</span></button>${so.token ? `<button type="button" class="knopf flach" data-aktion="sofort-token-entfernen"><ha-icon icon="mdi:key-remove"></ha-icon><span>Token entfernen</span></button>` : ""}</div>
       <div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>Jeder Sofort-Start zählt zum Claude-Kontingent. Gestartet wird nur, wenn etwas offen ist – höchstens alle ${esc(so.abstand_min || 10)} Minuten und ${esc(so.max_stunde || 6)}-mal pro Stunde.</span></div>`;
     const kanaele = (d.youtube_kanaele || []).length ? `<h4><ha-icon icon="mdi:youtube"></ha-icon>Offizielle Video-Kanäle</h4><div class="chips">${d.youtube_kanaele.map((k) => `<a class="chip" href="https://www.youtube.com/channel/${esc(k.id)}" target="_blank" rel="noopener">${esc(k.name)}</a>`).join("")}</div>` : "";
-    return [["abos", abos], ["status", `<h4><ha-icon icon="mdi:database-sync-outline"></ha-icon>Datenquellen</h4><div class="tabelle-rahmen"><table class="tbl"><tbody>${status}</tbody></table></div>`], ["claude", claude], ["sofort", sofort], ["kanaele", kanaele], ["version", `<div class="stand">peBs BVB-Infos ${VERSION}</div>`], ["erkl", this._erklEinstellungen()], ["erkl-sofort", this._erklSofort()]];
+    return [["abos", abos], ["status", `<h4><ha-icon icon="mdi:database-sync-outline"></ha-icon>Datenquellen</h4><div class="tabelle-rahmen"><table class="tbl"><tbody>${status}</tbody></table></div>`], ["claude", claude], ["protokoll", this._protokoll()], ["claude-text", claudeText], ["sofort", sofort], ["kanaele", kanaele], ["version", `<div class="stand">peBs BVB-Infos ${VERSION}</div>`], ["erkl", this._erklEinstellungen()], ["erkl-sofort", this._erklSofort()]];
+  }
+
+  /* Protokoll der Claude-Läufe (zugeklappt): jeder Lauf mit Datum und Uhrzeit, Aufgabe und Ergebnistext, darunter was
+     offen war, was gespeichert wurde und was nicht ging – neuester zuerst. Läufe ohne offene Aufgabe stehen
+     zusammengefasst als ein Eintrag. Nur feste Zeiten, damit sich das HTML nicht von selbst ändert. */
+  _protokoll() {
+    const liste = (((this._d || {}).recherche || {}).protokoll || []).filter((e) => e && e.zeit);
+    const zeit = (iso) => `${this._uhr.datumZeit(iso)} Uhr`;
+    const eintraege = liste.map((e) => {
+      if (e.leer) {
+        const n = Number(e.anzahl) || 1;
+        const wann = n > 1 && e.beginn && e.beginn !== e.zeit ? `${this._uhr.datumZeit(e.beginn)} bis ${zeit(e.zeit)}` : zeit(e.zeit);
+        return `<div class="pr-eintrag pr-ruhe"><div class="pr-kopf"><ha-icon icon="mdi:sleep"></ha-icon><b>${esc(wann)}</b></div><div class="pr-text">${n > 1 ? `${n} Läufe` : "Lauf"} ohne offene Aufgabe – sofort beendet.</div></div>`;
+      }
+      const aufgaben = (e.aufgaben || []).map((a) => PROTOKOLL_AUFGABEN[a] || a).join(" + ") || "Recherche";
+      const [icon, klasse, marke, ersatz] = e.laeuft ? ["mdi:robot-outline", "laeuft", `<span class="chip">läuft gerade</span>`, "Noch nicht fertig."]
+        : !e.abschluss ? ["mdi:alert-circle-outline", "abbruch", `<span class="chip warn">ohne Abschluss</span>`, "Der Lauf hat sich nicht zurückgemeldet – vermutlich abgebrochen."]
+          : ["mdi:check-circle-outline", "fertig", "", ""];
+      const fehler = [e.fehler, ...(e.probleme || [])].filter(Boolean);
+      const teile = (e.teile || []).map((t) => PROTOKOLL_TEILE[t] || t).join(", ");
+      return `<div class="pr-eintrag"><div class="pr-kopf"><ha-icon class="${klasse}" icon="${icon}"></ha-icon><b>${esc(zeit(e.zeit))}</b><span>· ${esc(aufgaben)}</span>${marke}</div>
+        ${e.text || ersatz ? `<div class="pr-text">${esc(e.text || ersatz)}</div>` : ""}
+        ${(e.offen || []).length ? `<div class="pr-zeile">Offen war: ${esc(e.offen.join(" · "))}</div>` : ""}
+        <div class="pr-zeile">Gespeichert: ${esc(teile || "nichts")}</div>
+        ${fehler.length ? `<div class="pr-fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><span>Nicht geklappt: ${esc(fehler.join(" · "))}</span></div>` : ""}</div>`;
+    }).join("");
+    const kurz = liste.length ? `zuletzt ${this._uhr.datumZeit(liste[0].zeit)} Uhr` : "noch kein Lauf";
+    return `<details class="protokoll" data-offen="protokoll"${this._offen.has("protokoll") ? " open" : ""}><summary><ha-icon icon="mdi:clipboard-text-outline"></ha-icon><span>Protokoll der Claude-Läufe</span><small>${esc(kurz)}</small></summary>
+      <div class="pr-liste">${eintraege || this._leer("mdi:clipboard-outline", "Noch kein Lauf im Protokoll – nach dem nächsten Lauf der Claude-Aufgabe steht hier ihr Ergebnis mit Datum und Uhrzeit.")}</div></details>`;
   }
 
   _erklEinstellungen() {
@@ -3035,6 +3086,7 @@ class PebsBvbKarte extends HTMLElement {
       <li><b>YouTube</b> (nur offizielle Kanäle von Sendern und Vereinen): Video-Zusammenfassungen nach dem Spiel.</li>
       <li><b>Claude-Aufgabe</b>: recherchiert nach ihrem Zeitplan (siehe „Claude-Aufgabe“ oben), was es nirgends als Schnittstelle gibt – Sender und Sendebeginn, Champions League, DFB-Pokal, Kader mit Gesundheitszustand, Transfers, Noten, bester Spieler, Video, Trikot. Die tägliche Recherche läuft einmal am Tag, die Nachbereitung eines Spiels bis 3 Tage danach oder bis alles da ist. Läufe ohne offene Aufgabe enden sofort.</li></ul>
       <p>„Aktualisieren“ oben ruft OpenLigaDB, ESPN, News und Videos sofort ab – und startet die Claude-Aufgabe gleich mit, wenn etwas offen ist und der Sofort-Start eingerichtet ist.</p>
+      <p><b>Protokoll der Claude-Läufe (neu in 1.5):</b> Unter „Claude-Aufgabe“ steht zugeklappt jeder Lauf mit Datum und Uhrzeit, der Aufgabe und dem Ergebnistext, den die Claude-Aufgabe zum Schluss meldet – darunter, was offen war, was gespeichert wurde und was nicht geklappt hat. Der neueste Lauf steht oben, aufbewahrt werden die letzten 50. Läufe, bei denen nichts offen war (die enden sofort), sind zu einem Eintrag mit Anzahl zusammengefasst. Ein Lauf, der gerade arbeitet, steht oben mit „läuft gerade“; meldet er sich zwei Stunden lang nicht mehr, steht er als „ohne Abschluss“ da. Aufgeklappt bleibt das Protokoll offen, auch wenn neue Einträge kommen.</p>
       <p><b>Ansicht bleibt stehen (neu in 1.4):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.</p>`);
   }
 
@@ -3049,6 +3101,16 @@ class PebsBvbKarte extends HTMLElement {
   }
 
   // ------------------------------------------------------------ Bedienung
+
+  /* Auf- und Zuklappen merken (Bereiche mit data-offen), damit sie beim Neuzeichnen so bleiben */
+  _aufToggle(e) {
+    const el = e.target;
+    if (!el || el.tagName !== "DETAILS" || !el.dataset || !el.dataset.offen) return;
+    const name = el.dataset.offen;
+    if (el.open) this._offen.add(name); else this._offen.delete(name);
+    // Das HTML mit dem neuen Zustand gilt als gesetzt – sonst würde der Bereich beim nächsten Zeichnen neu aufgebaut
+    if (name === "protokoll" && this._teile["t:protokoll"] !== undefined) this._teile["t:protokoll"] = this._protokoll();
+  }
 
   _aufKlick(e) {
     const el = e.composedPath().find((x) => x instanceof HTMLElement && x.dataset && x.dataset.aktion);
@@ -3353,6 +3415,17 @@ class PebsBvbKarte extends HTMLElement {
       .spielwahl { margin: 2px 0 8px; } .chip .erg-S { color: var(--gruen); font-weight: 700; } .chip .erg-N { color: var(--rot); font-weight: 700; } .chip .erg-U { font-weight: 700; }
       .video-neu { border: 1px solid var(--rand); border-radius: 12px; padding: 4px 12px 8px; margin: 8px 0; } .video-neu h4 { margin-top: 8px; }
       @media (max-width: 420px) { .clip-bild { width: 112px; } .clip-links { margin-left: 122px; } }
+      .video-zeit { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11.5px; color: var(--ink2); margin: 2px 0 5px; } .video-zeit ha-icon { --mdc-icon-size: 14px; }
+      .neu-marke { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; line-height: 1.5; color: var(--bvb-schwarz); background: var(--bvb); border-radius: 6px; padding: 0 6px; margin-right: 3px; }
+      details.protokoll { margin: 8px 0; border: 1px solid var(--rand); border-radius: 10px; padding: 6px 10px; }
+      details.protokoll summary { cursor: pointer; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; list-style: none; } details.protokoll summary::-webkit-details-marker { display: none; }
+      details.protokoll summary ha-icon { --mdc-icon-size: 18px; color: var(--ink2); } details.protokoll summary small { margin-left: auto; }
+      .pr-liste { display: flex; flex-direction: column; margin-top: 6px; }
+      .pr-eintrag { border-top: 1px solid var(--rand); padding: 7px 0; font-size: 12.5px; } .pr-eintrag.pr-ruhe { color: var(--ink2); }
+      .pr-kopf { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; } .pr-kopf ha-icon { --mdc-icon-size: 16px; color: var(--ink2); flex: none; }
+      .pr-kopf ha-icon.fertig { color: var(--gruen); } .pr-kopf ha-icon.laeuft { color: var(--akzent); } .pr-kopf ha-icon.abbruch { color: var(--orange); } .pr-kopf .chip.warn { color: var(--orange); border-color: var(--orange); }
+      .pr-text { margin: 3px 0 2px 21px; line-height: 1.45; overflow-wrap: anywhere; } .pr-zeile { margin: 2px 0 0 21px; font-size: 11.5px; color: var(--ink2); overflow-wrap: anywhere; }
+      .pr-fehler { display: flex; gap: 5px; align-items: flex-start; margin: 4px 0 0 21px; font-size: 11.5px; color: var(--orange); overflow-wrap: anywhere; } .pr-fehler ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
       .video-titel { font-size: 13px; margin: 6px 0; } .video-link { display: flex; align-items: center; gap: 8px; border: 1px solid var(--rand); border-radius: 12px; padding: 12px; } .video-link ha-icon { --mdc-icon-size: 32px; }
       .kader-kopf { display: flex; justify-content: space-between; font-size: 13px; margin: 6px 0; }
       .transfer { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; } .transfer.sicher { border-left: 4px solid var(--gruen); } .transfer.geruecht { border-left: 4px solid var(--orange); }

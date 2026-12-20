@@ -30,7 +30,11 @@ with injuries, transfers and news. German user interface.*
   sofort, **„Ausblenden“** verwirft ein unpassendes Video für immer, **„Video hinzufügen“** trägt einen Link selbst ein.
   Die letzten fünf Spiele lassen sich oben auswählen. Videos, deren Kanal das Einbetten sperrt, erscheinen als
   Vorschaubild mit Link zu YouTube.
+- **Hinzugefügt und NEU:** Über jedem Video stehen Datum und Uhrzeit, wann es dazukam (bleibt immer stehen); das
+  zuletzt hinzugefügte Video trägt bis zu 7 Tage lang ein gelbes **NEU** – kommt ein neueres dazu, nur noch dieses.
 - **Pressekonferenz vor dem Spiel** im Reiter „Nächstes Spiel“ (ab 4 Tagen vorher).
+- **Protokoll der Claude-Läufe** (Einstellungen, zugeklappt): jeder Lauf mit Datum, Uhrzeit, Aufgabe und Ergebnistext,
+  was gespeichert wurde und was nicht geklappt hat; Läufe ohne offene Aufgabe zusammengefasst.
 - **Sofort-Start:** „Aktualisieren“ ruft die eigenen Quellen ab und startet zusätzlich die geplante Claude-Aufgabe,
   wenn etwas offen ist (einmal einen API-Token der Aufgabe in der Karte eintragen).
 - **Trikot oben rechts:** das aktuelle Heimtrikot mit **Name und Rückennummer des besten BVB-Spielers** im letzten

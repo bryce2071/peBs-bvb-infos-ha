@@ -72,4 +72,4 @@ Schon Vorhandenes musst du nicht noch einmal schicken; Leeres überschreibt nich
 
 ## 6. Abschluss
 
-Schick zum Schluss `pebs_bvb.recherche_speichern {"aufgabe": "<art>", "lauf": {"text": "<kurz, was gespeichert wurde>", "fehler": "<was nicht ging oder leer>"}}`. Letzte Antwort: eine Zeile, z. B. „tag: 9 Spiele, Kader 31, 22 Transfers, CL-Tabelle“.
+Schick zum Schluss `pebs_bvb.recherche_speichern {"aufgabe": "<art>", "lauf": {"text": "<das Ergebnis in 1–2 Sätzen: was gespeichert wurde, z. B. welches Video>", "fehler": "<was nicht ging oder leer>"}}` – beides steht mit Datum und Uhrzeit im Protokoll der Karte. Letzte Antwort: eine Zeile, z. B. „tag: 9 Spiele, Kader 31, 22 Transfers, CL-Tabelle“.

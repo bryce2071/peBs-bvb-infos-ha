@@ -49,6 +49,7 @@ class ShadowRoot extends Element {
 }
 
 let Karte = null;
+const youtubeIdTest = (u) => { const m = /(?:v=|youtu\.be\/|\/embed\/|\/shorts\/)([A-Za-z0-9_-]{11})/.exec(u || ""); return m ? m[1] : ""; };
 const welt = {
   console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, Promise, Date, Intl, JSON, Math, Number, String, Array, Object, Set, Map, WeakMap, RegExp, Error, encodeURIComponent, decodeURIComponent, isNaN, parseFloat, parseInt,
   HTMLElement: class { attachShadow() { this.shadowRoot = new ShadowRoot(); return this.shadowRoot; } },
@@ -88,14 +89,18 @@ const erwartet = {
   letztes: ["Ausblenden", "youtube-nocookie.com/embed/BBBBBBBBBBB", "Bester BVB-Spieler", "Noten und Bewertungen", "Serhou Guirassy",
     "Spielzusammenfassung / Highlights", "Interviews vom Spiel", "Pressekonferenz nach dem Spiel", "Pressekonferenz vor dem Spiel",
     'data-aktion="video-abspielen" data-sch="yt:DDDDDDDDDDD"', "i.ytimg.com/vi/DDDDDDDDDDD/mqdefault.jpg", 'data-url="https://www.youtube.com/watch?v=CCCCCCCCCCC"',
-    'data-aktion="spiel-waehlen" data-key="2026-12-06|schalke"', 'data-aktion="video-neu" data-ort="letztes"', "Frühere Spiele"],
+    'data-aktion="spiel-waehlen" data-key="2026-12-06|schalke"', 'data-aktion="video-neu" data-ort="letztes"', "Frühere Spiele",
+    "Hinzugefügt Sa 12.12.2026, 19:45 Uhr", "Hinzugefügt und NEU"],
   spielplan: ["Kommende Spiele", "Letzte Ergebnisse"],
   tabellen: ["bvb-zeile", "Champions League"],
   torjaeger: ["Kane"],
   kader: ["Emre Can", "verletzt", "Kreuzbandriss", "Niko Kovač"],
   transfers: ["Beispiel Spieler", "Gerücht", "ca. 20 Mio. €", "Anderer Spieler"],
   news: ["Wichtige Meldung", "Kovač vor Augsburg"],
-  einstellungen: ["Womit kannst du Fußball schauen?", "Datenquellen", "Claude-Aufgabe", "pebs_bvb.anweisung", "Sofort-Start der Claude-Aufgabe", "Sofort-Start einrichten", "Aus"],
+  einstellungen: ["Womit kannst du Fußball schauen?", "Datenquellen", "Claude-Aufgabe", "pebs_bvb.anweisung", "Sofort-Start der Claude-Aufgabe", "Sofort-Start einrichten", "Aus",
+    "Protokoll der Claude-Läufe", "zuletzt Sa 12.12.2026, 19:45 Uhr", "Sa 12.12.2026, 19:45 Uhr</b><span>· Nachbereitung + Tägliche Recherche", "tag: Kader 2, 2 Transfers, CL-Tabelle",
+    "Gespeichert: Trikot, Spielbericht, Kader, Transfers, Tabellen, Torjäger, News", "Nicht geklappt: Scorerliste nur bis Platz 10", "ohne Abschluss", "Gespeichert: YouTube-Kanäle",
+    '<details class="protokoll" data-offen="protokoll"><summary>'],
 };
 for (const [tab, worte] of Object.entries(erwartet)) {
   karte._tab = tab;
@@ -205,4 +210,52 @@ t = html(vk._inhalt());
 assert.ok(t.includes("PK vor Leipzig") && t.includes('data-sch="yt:EEEEEEEEEEE"') && t.includes('data-art="pk_vor"') && !t.includes('data-aktion="video-art"') && !t.includes("undefined"), "PK vor dem Spiel: Video und Formular");
 vk._d.naechstes = { ...ansicht.naechstes, anpfiff: new Date(Date.now() + 9 * 86400000).toISOString(), clips: [] };
 assert.ok(!html(vk._inhalt()).includes("Pressekonferenz vor dem Spiel</h4>"), "PK vor dem Spiel: erst ab 4 Tagen vorher");
+// Hinzugefügt und NEU: NEU nur bis neu_bis (höchstens 7 Tage), die Hinzufügezeit bleibt immer stehen
+const nk = new Karte();
+nk.setConfig({}); nk._hass = hass; nk._uhr = karte._uhr; nk._d = JSON.parse(JSON.stringify(ansicht)); nk._tab = "letztes";
+const morgen = new Date(Date.now() + 86400000).toISOString();
+nk._d.letztes.video = { ...nk._d.letztes.video, neu: true, neu_bis: morgen };
+t = html(nk._inhalt());
+assert.ok(t.includes('<span class="neu-marke" title="Zuletzt hinzugefügtes Video">NEU</span><ha-icon icon="mdi:calendar-plus"></ha-icon><span>Hinzugefügt Sa 12.12.2026, 19:45 Uhr</span>'), "NEU über der Zusammenfassung");
+assert.equal(t.split('class="neu-marke"').length - 1, 1, "NEU nur beim neuesten Video");
+assert.ok(t.indexOf("neu-marke") < t.indexOf("youtube-nocookie.com/embed/BBBBBBBBBBB"), "NEU steht über dem Video");
+nk._d.letztes.video.neu_bis = new Date(Date.now() - 60000).toISOString();
+t = html(nk._inhalt());
+assert.ok(!t.includes('class="neu-marke"') && t.includes("Hinzugefügt Sa 12.12.2026, 19:45 Uhr"), "NEU nach 7 Tagen weg, Zeit bleibt");
+nk._d.letztes.clips = nk._d.letztes.clips.map((c, i) => ({ ...c, neu: i === 0, neu_bis: i === 0 ? morgen : "" }));
+nk._spielt = "";
+t = html(nk._inhalt());
+assert.equal(t.split('class="neu-marke"').length - 1, 1, "NEU auch bei weiteren Videos, nur einmal");
+nk._spielt = `yt:${youtubeIdTest(nk._d.letztes.clips[0].url)}`;
+t = html(nk._inhalt());
+assert.ok(t.includes('<div class="clip offen"><div class="video-zeit"><span class="neu-marke"'), "NEU über dem laufenden Video");
+nk._d.letztes.clips = nk._d.letztes.clips.map((c) => ({ ...c, hinzugefuegt: "", neu: false }));
+nk._d.letztes.video = { ...nk._d.letztes.video, hinzugefuegt: "", neu: false };
+t = html(nk._inhalt());
+assert.ok(!t.includes('class="video-zeit"') && !t.includes("undefined"), "ohne bekannte Zeit keine Zeile");
+// Protokoll: zugeklappt, Auf bleibt beim Neuzeichnen, läuft gerade, Läufe ohne Aufgabe, leer
+nk._tab = "einstellungen";
+nk._offen.add("protokoll");
+assert.ok(html(nk._inhalt()).includes('<details class="protokoll" data-offen="protokoll" open>'), "Protokoll bleibt offen");
+nk._d.recherche.protokoll = [
+  { zeit: new Date().toISOString(), beginn: new Date().toISOString(), aufgaben: ["nachbereitung"], offen: ["Spiel gegen RB Leipzig nachbereiten: noten, video"], teile: ["spielbericht"], probleme: [], text: "", fehler: "", abschluss: false, laeuft: true },
+  { leer: true, beginn: "2026-12-20T06:41:00+00:00", zeit: "2026-12-20T10:41:00+00:00", anzahl: 3 },
+  { leer: true, beginn: "2026-12-19T06:41:00+00:00", zeit: "2026-12-19T06:41:00+00:00", anzahl: 1 },
+];
+t = html(nk._inhalt());
+assert.ok(t.includes("läuft gerade") && t.includes("Noch nicht fertig.") && t.includes("Offen war: Spiel gegen RB Leipzig nachbereiten: noten, video") && t.includes("Gespeichert: Spielbericht"), "Protokoll: läuft gerade");
+assert.ok(t.includes("So 20.12.2026, 07:41 bis So 20.12.2026, 11:41 Uhr") && t.includes("3 Läufe ohne offene Aufgabe – sofort beendet.") && t.includes("Lauf ohne offene Aufgabe – sofort beendet."), "Protokoll: Läufe ohne Aufgabe");
+assert.ok(!t.includes("undefined") && !t.includes("[object Object]"), "Protokoll ohne undefined");
+nk._d.recherche.protokoll = [];
+t = html(nk._inhalt());
+assert.ok(t.includes("Noch kein Lauf im Protokoll") && t.includes("noch kein Lauf"), "Protokoll leer");
+// Auf- und Zuklappen merken (toggle-Ereignis)
+nk._offen.clear();
+nk._teile["t:protokoll"] = "alt";
+nk._aufToggle({ target: { tagName: "DETAILS", open: true, dataset: { offen: "protokoll" } } });
+assert.ok(nk._offen.has("protokoll") && nk._teile["t:protokoll"].includes(" open>"), "Aufklappen gemerkt");
+nk._aufToggle({ target: { tagName: "DETAILS", open: false, dataset: { offen: "protokoll" } } });
+assert.ok(!nk._offen.has("protokoll") && !nk._teile["t:protokoll"].includes(" open>"), "Zuklappen gemerkt");
+nk._aufToggle({ target: { tagName: "DETAILS", open: true, dataset: {} } });
+assert.ok(!nk._offen.size, "andere Bereiche zählen nicht");
 console.log("Karte: alle Reiter ok");

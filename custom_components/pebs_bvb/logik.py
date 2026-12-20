@@ -30,6 +30,8 @@ from .const import (
     MAX_TEXT,
     MAX_TORJAEGER,
     KICKER_NOTEN_STUNDEN,
+    LAUF_PAUSE_STUNDEN,
+    MAX_PROTOKOLL,
     MAX_TRANSFERS,
     NACHBEREITUNG_STUNDEN,
     CLIP_ARTEN,
@@ -37,6 +39,7 @@ from .const import (
     PK_VOR_TAGE,
     SOFORT_MAX_STUNDE,
     TAGESRECHERCHE_STUNDEN,
+    VIDEO_NEU_TAGE,
     VIDEO_SEITEN,
 )
 
@@ -1239,6 +1242,26 @@ def clips_vereinen(alt: list[dict[str, Any]] | None, neu: list[dict[str, Any]], 
     return werte[:MAX_CLIPS]
 
 
+def video_neu_zeit(videos: Any, bisher: Any) -> str:
+    """Zeitpunkt der letzten Hinzufügung: die neueste Hinzufügezeit aller Videos, nie früher als bisher – wird das
+    neueste Video ausgeblendet, bekommt kein älteres die NEU-Markierung zurück."""
+    zeiten = [z for z in (zeit(v.get("hinzugefuegt")) for v in videos or [] if isinstance(v, dict)) if z]
+    alt = zeit(bisher)
+    return iso(max([*zeiten, *([alt] if alt else [])], default=None)) or ""
+
+
+def video_mit_neu(v: dict[str, Any], neu_zeit: Any, jetzt: datetime) -> dict[str, Any]:
+    """Kopie eines Videos für die Ansicht. „neu“ trägt nur das zuletzt hinzugefügte Video (bzw. die im selben Moment
+    hinzugefügten), höchstens VIDEO_NEU_TAGE lang; kommt ein neueres dazu, verliert es die Markierung. Die
+    Hinzufügezeit selbst bleibt immer stehen."""
+    aus = dict(v)
+    h, n = zeit(v.get("hinzugefuegt")), zeit(neu_zeit)
+    bis = n + timedelta(days=VIDEO_NEU_TAGE) if n else None
+    aus["neu"] = bool(h and bis and h == n and jetzt < bis)
+    aus["neu_bis"] = iso(bis) if aus["neu"] else ""
+    return aus
+
+
 _PK_WOERTER = ("pressekonferenz", "press conference", " pk ", "pk:", "pk |", "pk-", "pk vor", "pk nach",
                "trainer zum spiel", "die trainer")
 _INTERVIEW_WOERTER = ("stimmen", "interview", "reaktion", "mixed zone", "das sagen", "nach dem spiel", "o-töne")
@@ -1338,6 +1361,83 @@ def nachbereitung_bis(spiel: dict[str, Any] | None) -> str | None:
     """Bis wann nach einem Spiel Video, Noten und Bericht gesucht werden (Abpfiff grob + 3 Tage)."""
     anpfiff = zeit((spiel or {}).get("anpfiff"))
     return iso(anpfiff + SPIELDAUER + timedelta(hours=NACHBEREITUNG_STUNDEN)) if anpfiff else None
+
+
+# ---------------------------------------------------------------- Protokoll der Claude-Läufe
+#
+# Ein Lauf der Claude-Aufgabe ruft offene_recherche (Beginn), dann recherche_speichern (ein- oder mehrmals) und zum
+# Schluss recherche_speichern mit „lauf“ (Abschlussmeldung: Ergebnistext und was nicht ging). Bis dahin sammelt
+# „lauf_offen“, was gespeichert wurde; daraus wird ein Eintrag im Protokoll (neuester zuerst).
+
+
+def _lauf_eintrag(offen: dict[str, Any], jetzt: datetime, lauf: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Ein Lauf im Protokoll. lauf = Abschlussmeldung der Aufgabe (text, fehler); ohne sie ist er nicht fertig."""
+    return {"beginn": offen.get("beginn") or iso(jetzt),
+            "zeit": iso(jetzt) if lauf is not None else offen.get("zuletzt") or offen.get("beginn") or iso(jetzt),
+            "aufgaben": list(offen.get("aufgaben") or []), "offen": list(offen.get("offen") or []),
+            "teile": list(offen.get("teile") or []), "probleme": list(offen.get("probleme") or []),
+            "text": text((lauf or {}).get("text"), 600), "fehler": text((lauf or {}).get("fehler"), 800),
+            "abschluss": lauf is not None}
+
+
+def _lauf_frisch(offen: dict[str, Any], jetzt: datetime) -> bool:
+    z = zeit(offen.get("zuletzt") or offen.get("beginn"))
+    return bool(z and jetzt - z <= timedelta(hours=LAUF_PAUSE_STUNDEN))
+
+
+def _protokoll_mit(protokoll: Any, offen: Any, jetzt: datetime) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Gespeichertes Protokoll – ein Lauf, der seit LAUF_PAUSE_STUNDEN nichts gemeldet hat, kommt ohne Abschluss
+    hinein (abgebrochen)."""
+    liste = [e for e in protokoll or [] if isinstance(e, dict)]
+    if not isinstance(offen, dict):
+        return liste, None
+    if _lauf_frisch(offen, jetzt):
+        return liste, offen
+    return [_lauf_eintrag(offen, jetzt), *liste], None
+
+
+def protokoll_beginn(protokoll: Any, offen: Any, aufgaben: list[dict[str, Any]], jetzt: datetime
+                     ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """offene_recherche: Ist etwas offen, beginnt ein Lauf (gemerkt wird, was offen ist). Sonst endet der Lauf
+    sofort – aufeinanderfolgende solche Läufe stehen als ein Eintrag mit Anzahl im Protokoll."""
+    liste, offen = _protokoll_mit(protokoll, offen, jetzt)
+    if aufgaben:
+        neu = dict(offen or {"beginn": iso(jetzt)})
+        neu["zuletzt"] = iso(jetzt)
+        if not neu.get("offen"):
+            neu["offen"] = [text(a.get("grund") or a.get("art"), 160) for a in aufgaben if isinstance(a, dict)][:6]
+        return liste[:MAX_PROTOKOLL], neu
+    if liste and liste[0].get("leer"):
+        liste[0] = {**liste[0], "zeit": iso(jetzt), "anzahl": (zahl(liste[0].get("anzahl"), 1) or 1) + 1}
+    else:
+        liste.insert(0, {"leer": True, "beginn": iso(jetzt), "zeit": iso(jetzt), "anzahl": 1})
+    return liste[:MAX_PROTOKOLL], offen
+
+
+def protokoll_speichern(protokoll: Any, offen: Any, aufgabe: str, teile: list[str], probleme: list[str],
+                        lauf: dict[str, Any] | None, jetzt: datetime
+                        ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """recherche_speichern: Gespeichertes und Fehler zum laufenden Lauf sammeln. Mit der Abschlussmeldung (lauf)
+    wird daraus ein Eintrag im Protokoll – Datum und Uhrzeit, Ergebnistext, was nicht ging."""
+    liste, offen = _protokoll_mit(protokoll, offen, jetzt)
+    neu = dict(offen or {"beginn": iso(jetzt)})
+    neu["zuletzt"] = iso(jetzt)
+    if aufgabe:
+        neu["aufgaben"] = list(dict.fromkeys([*(neu.get("aufgaben") or []), aufgabe]))
+    neu["teile"] = list(dict.fromkeys([*(neu.get("teile") or []), *teile]))
+    neu["probleme"] = list(dict.fromkeys([*(neu.get("probleme") or []), *(text(p, 200) for p in probleme)]))[:6]
+    if lauf is None:
+        return liste[:MAX_PROTOKOLL], neu
+    return [_lauf_eintrag(neu, jetzt, lauf), *liste][:MAX_PROTOKOLL], None
+
+
+def protokoll_ansicht(protokoll: Any, offen: Any, jetzt: datetime) -> list[dict[str, Any]]:
+    """Protokoll für die Karte, neuester Eintrag zuerst. Ein Lauf, der noch arbeitet, steht oben („läuft“); einer,
+    der sich nicht mehr meldet, als abgebrochen."""
+    liste = [e for e in protokoll or [] if isinstance(e, dict)]
+    if isinstance(offen, dict):
+        liste.insert(0, {**_lauf_eintrag(offen, jetzt), "laeuft": _lauf_frisch(offen, jetzt)})
+    return liste[:MAX_PROTOKOLL]
 
 
 # ---------------------------------------------------------------- Sofort-Start der geplanten Claude-Aufgabe

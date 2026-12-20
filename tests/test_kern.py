@@ -201,6 +201,11 @@ async def test_live_und_video(hass):
         "news_highlights": [{"titel": "Wichtige Meldung", "text": "Kurz erklärt.", "link": "https://www.bvb.de/x",
                              "quelle": "bvb.de", "datum": "2026-12-12T10:00:00+01:00"}],
     }})
+    # Abschlussmeldung → Protokoll mit einem fertigen Lauf (und dem abgebrochenen vom Nachmittag)
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "lauf": {
+        "text": "tag: Kader 2, 2 Transfers, CL-Tabelle", "fehler": "Scorerliste nur bis Platz 10"}})
+    p = kern.ansicht["recherche"]["protokoll"]
+    assert p[0]["abschluss"] and p[0]["aufgaben"] == ["nachbereitung", "tag"] and not p[1]["abschluss"]
     ziel = Path(__file__).parent / "beispiele" / "ansicht.json"
     ziel.parent.mkdir(exist_ok=True)
     ziel.write_text(json.dumps(kern.ansicht, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -419,3 +424,116 @@ async def test_videos_je_spiel(hass):
          "art": "pk_vor", "url": "https://www.dazn.com/de-DE/video/1"}]}})
     assert "clips" in antwort["gespeichert"] and any("frei abrufbare" in f for f in antwort["fehler"])
     assert any(c["quelle"] == "Sportschau" for c in kern.ansicht["naechstes"]["clips"])
+
+
+def _alle_videos(a: dict[str, Any]) -> list[dict[str, Any]]:
+    aus = [c for c in (a.get("naechstes") or {}).get("clips") or []]
+    for s in a["letzte_spiele"]:
+        aus += [s["video"]] if s.get("video") else []
+        aus += s.get("clips") or []
+    return aus
+
+
+@pytest.mark.asyncio
+async def test_hinzugefuegt_und_neu(hass):
+    kern = await _einrichten(hass)
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {
+        "youtube_kanaele": [{"name": "Borussia Dortmund", "id": "UC" + "b" * 22}]}})
+    # Eigene Suche nach dem Spiel: Zusammenfassung und weitere Videos kommen im selben Moment dazu → alle NEU
+    _uhr(12, 19, 45)
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    t1 = "2026-12-12T18:45:00+00:00"
+    letztes = kern.ansicht["letztes"]
+    assert letztes["video"]["hinzugefuegt"] == t1 and letztes["video"]["neu"]
+    assert letztes["video"]["neu_bis"] == "2026-12-19T18:45:00+00:00"
+    assert letztes["clips"] and all(c["hinzugefuegt"] == t1 and c["neu"] for c in letztes["clips"])
+    # Die Suche findet dieselben Videos wieder → ihre Zeit bleibt
+    _uhr(12, 20, 15)
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    assert all(c["hinzugefuegt"] == t1 for c in kern.ansicht["letztes"]["clips"])
+    # Von Hand ein neues Video → nur dieses ist NEU, die anderen behalten ihre Zeit
+    _uhr(13, 9, 0)
+    ha_attrappe.SITZUNG.seiten["youtube.com/oembed"] = (200, json.dumps({"title": "Stimmen", "author_name": "DAZN"}))
+    await _dienst(hass, "video_hinzufuegen", {"url": "https://youtu.be/PCrIbZhBqN8", "art": "interview"})
+    t2 = "2026-12-13T08:00:00+00:00"
+    letztes = kern.ansicht["letztes"]
+    neue = [v for v in _alle_videos(kern.ansicht) if v["neu"]]
+    assert [v["url"][-11:] for v in neue] == ["PCrIbZhBqN8"] and neue[0]["hinzugefuegt"] == t2
+    assert not letztes["video"]["neu"] and letztes["video"]["hinzugefuegt"] == t1
+    # Umsortieren (das Video stand schon da) ist nichts Neues: Zeit bleibt, NEU bleibt beim neuesten
+    _uhr(13, 10, 0)
+    await _dienst(hass, "video_hinzufuegen", {"url": "https://www.youtube.com/watch?v=DDDDDDDDDDD", "art": "pk_nach"})
+    d = next(c for c in kern.ansicht["letztes"]["clips"] if c["url"].endswith("DDDDDDDDDDD"))
+    assert d["art"] == "pk_nach" and d["hinzugefuegt"] == t1 and not d["neu"]
+    assert [v["url"][-11:] for v in _alle_videos(kern.ansicht) if v["neu"]] == ["PCrIbZhBqN8"]
+    # Claude schickt die schon gefundene Zusammenfassung noch einmal (Zeit bleibt) und ein neues Interview (NEU)
+    _uhr(13, 11, 0)
+    spiel = {"anpfiff": "2026-12-12T15:30:00+01:00", "gegner": "FC Augsburg", "wettbewerb": "Bundesliga"}
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+        "spiel": spiel, "video": {"url": "https://www.youtube.com/watch?v=BBBBBBBBBBB", "quelle": "BVB"},
+        "clips": [{"art": "interview", "url": "https://youtu.be/HHHHHHHHHHH", "titel": "Stimmen", "quelle": "DAZN"}]}}})
+    letztes = kern.ansicht["letztes"]
+    assert letztes["video"]["hinzugefuegt"] == t1 and not letztes["video"]["neu"]
+    neu = [v for v in _alle_videos(kern.ansicht) if v["neu"]]
+    assert [v["url"][-11:] for v in neu] == ["HHHHHHHHHHH"] and neu[0]["hinzugefuegt"] == "2026-12-13T10:00:00+00:00"
+    # Das neueste Video ausblenden → kein älteres bekommt das NEU zurück; die Zeiten bleiben stehen
+    await _dienst(hass, "video_ausblenden", {"url": "https://youtu.be/HHHHHHHHHHH"})
+    alle = _alle_videos(kern.ansicht)
+    assert not any(v["neu"] for v in alle) and all(v["hinzugefuegt"] for v in alle)
+    # Pressekonferenz vor dem nächsten Spiel (eigene Suche) → jetzt ist die NEU
+    _uhr(17, 15, 0)
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    pk = kern.ansicht["naechstes"]["clips"]
+    assert pk and all(c["neu"] and c["hinzugefuegt"] == "2026-12-17T14:00:00+00:00" for c in pk)
+    assert [v for v in _alle_videos(kern.ansicht) if v["neu"]] == pk
+    # Nach 7 Tagen trägt nichts mehr NEU – die Hinzufügezeit steht weiter da
+    _uhr(24, 15, 1)
+    kern._ansicht_bauen()
+    alle = _alle_videos(kern.ansicht)
+    assert alle and not any(v["neu"] for v in alle)
+    assert any(v["hinzugefuegt"] == "2026-12-17T14:00:00+00:00" for v in alle)
+    # die Markierung steht nur in der Ansicht, nicht in den gespeicherten Daten
+    assert not any("neu" in c for liste in kern.daten["clips"].values() for c in liste)
+    # Altbestand (vor 1.5.0): weitere Videos bekommen ihre Fundzeit, Zusammenfassungen aus der Recherche keine
+    kern.daten["clips"]["2026-12-06|schalke"] = [{"art": "interview", "url": "https://youtu.be/KKKKKKKKKKK",
+                                                  "zeit": "2026-12-06T20:00:00+00:00", "herkunft": "youtube"}]
+    kern.daten["berichte"]["2026-12-06|schalke"] = {
+        "spiel": {"anpfiff": "2026-12-06T18:30:00+01:00", "gegner": "FC Schalke 04"}, "key": "2026-12-06|schalke",
+        "video": {"url": "https://www.zdf.de/sport/schalke-dortmund-100.html", "quelle": "ZDF"}}
+    kern._nach_update()
+    assert kern.daten["clips"]["2026-12-06|schalke"][0]["hinzugefuegt"] == "2026-12-06T20:00:00+00:00"
+    assert kern.daten["berichte"]["2026-12-06|schalke"]["video"]["hinzugefuegt"] == ""
+
+
+@pytest.mark.asyncio
+async def test_protokoll(hass):
+    kern = await _einrichten(hass)
+    # Ein Lauf: offene_recherche (Beginn), Speichern, Abschlussmeldung
+    _uhr(12, 19, 45)
+    offen = await _dienst(hass, "offene_recherche")
+    assert offen["aufgaben"]
+    p = kern.ansicht["recherche"]["protokoll"]
+    assert len(p) == 1 and p[0]["laeuft"] and p[0]["offen"] and p[0]["teile"] == []
+    _uhr(12, 19, 48)
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {
+        "kader": {"spieler": [{"nr": 9, "name": "Serhou Guirassy", "position": "Sturm"}]}, "trikot": {"bild": "x"}}})
+    _uhr(12, 19, 50)
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "lauf": {
+        "text": "tag: Kader 1", "fehler": "Transfers nicht gefunden"}})
+    p = kern.ansicht["recherche"]["protokoll"]
+    assert len(p) == 1 and p[0]["abschluss"] and not p[0].get("laeuft")
+    assert p[0]["text"] == "tag: Kader 1" and p[0]["fehler"] == "Transfers nicht gefunden"
+    assert p[0]["teile"] == ["kader"] and p[0]["aufgaben"] == ["tag"] and p[0]["probleme"][0].startswith("trikot")
+    assert p[0]["beginn"] == "2026-12-12T18:45:00+00:00" and p[0]["zeit"] == "2026-12-12T18:50:00+00:00"
+    assert kern.daten["lauf_offen"] is None
+    # Läufe ohne offene Aufgabe enden sofort und stehen zusammengefasst im Protokoll
+    _uhr(16, 12, 0)
+    kern.daten["letzter_tageslauf"] = ha_attrappe.UHR.utcnow().isoformat()
+    assert (await _dienst(hass, "offene_recherche"))["aufgaben"] == []
+    _uhr(16, 14, 0)
+    assert (await _dienst(hass, "offene_recherche"))["aufgaben"] == []
+    p = kern.ansicht["recherche"]["protokoll"]
+    assert len(p) == 2 and p[0]["leer"] and p[0]["anzahl"] == 2 and p[1]["text"] == "tag: Kader 1"
+    # Bleibt nach einem Neustart erhalten
+    await kern.async_stop()
+    assert hass.speicher["pebs_bvb.daten"]["protokoll"][0]["anzahl"] == 2
