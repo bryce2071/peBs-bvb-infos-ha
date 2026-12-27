@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.8.1";
+const VERSION = "1.8.2";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -3255,9 +3255,9 @@ class PebsBvbKarte extends HTMLElement {
     const sofortFehler = so.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div>${esc(so.fehler)}${so.fehler_stand ? `<br><small>${esc(this._uhr.vor(so.fehler_stand))}</small>` : ""}</div></div>` : "";
     const sofort = `<h4><ha-icon icon="mdi:flash-outline"></ha-icon>Sofort-Start der Claude-Aufgabe</h4>${sofortStand}${sofortFehler}
       <label class="feld"><span>API-Token der geplanten Aufgabe</span><input type="password" data-feld="sofort-token" value="${esc(ein.token || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${so.token ? "gespeichert – zum Ersetzen neuen Token einfügen" : "sk-ant-oat01-…"}">
-        <small>Erzeugen auf <a href="${esc(so.routinen_seite || "https://claude.ai/code/routines")}" target="_blank" rel="noopener">claude.ai/code/routines</a> → „peBs BVB-Infos – Recherche“ → Bearbeiten → bei „Trigger“ auf + → API → Token erzeugen. Er wird dort nur einmal angezeigt und bleibt nur hier in Home Assistant gespeichert.</small></label>
+        <small>Erzeugen auf <a href="${esc(so.routinen_seite || "https://claude.ai/code/routines")}" target="_blank" rel="noopener">claude.ai/code/routines</a> bei der Aufgabe mit API-Auslöser → Bearbeiten → Token generieren (Schritte unten unter „Sofort-Start einrichten“). Er wird dort nur einmal angezeigt und bleibt nur hier in Home Assistant gespeichert.</small></label>
       <label class="feld"><span>Adresse der geplanten Aufgabe</span><input type="text" data-feld="sofort-url" value="${esc(ein.url !== undefined ? ein.url : so.url || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://api.anthropic.com/v1/claude_code/routines/trig_…/fire">
-        <small>Wird beim Erzeugen des Tokens angezeigt; die Kennung trig_… allein reicht auch.</small></label>
+        <small>Steht beim API-Auslöser derselben Aufgabe (Trigger-URL); die Kennung trig_… allein reicht auch. Token und Adresse müssen zur selben Aufgabe gehören.</small></label>
       <div class="knoepfe"><button type="button" class="knopf" data-aktion="sofort-speichern"><ha-icon icon="mdi:content-save-outline"></ha-icon><span>Speichern</span></button>${so.token ? `<button type="button" class="knopf flach" data-aktion="sofort-token-entfernen"><ha-icon icon="mdi:key-remove"></ha-icon><span>Token entfernen</span></button>` : ""}</div>
       <div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>Jeder Sofort-Start zählt zum Claude-Kontingent. Gestartet wird nur, wenn etwas offen ist – höchstens alle ${esc(so.abstand_min || 10)} Minuten und ${esc(so.max_stunde || 6)}-mal pro Stunde.</span></div>`;
     const kanaele = (d.youtube_kanaele || []).length ? `<h4><ha-icon icon="mdi:youtube"></ha-icon>Offizielle Video-Kanäle</h4><div class="chips">${d.youtube_kanaele.map((k) => `<a class="chip" href="https://www.youtube.com/channel/${esc(k.id)}" target="_blank" rel="noopener">${esc(k.name)}</a>`).join("")}</div>` : "";
@@ -3307,10 +3307,12 @@ class PebsBvbKarte extends HTMLElement {
 
   _erklSofort() {
     return this._erkl("Sofort-Start einrichten", `
-      <p>Damit „Aktualisieren“ und „Jetzt suchen“ die Claude-Aufgabe sofort starten können, braucht Home Assistant einmal einen Token dieser Aufgabe:</p>
+      <p>Damit „Aktualisieren“ und „Jetzt suchen“ die Claude-Aufgabe sofort starten können, braucht Home Assistant einmal Token und Adresse einer Aufgabe mit <b>API-Auslöser</b>:</p>
       <ol><li><a href="https://claude.ai/code/routines" target="_blank" rel="noopener">claude.ai/code/routines</a> öffnen → „peBs BVB-Infos – Recherche“ → <b>Bearbeiten</b>.</li>
-      <li>Bei „Trigger“ auf <b>+</b> → <b>API</b> → <b>Token erzeugen</b>. Token und Adresse kopieren – der Token wird nur einmal angezeigt.</li>
-      <li>Hier bei „Sofort-Start der Claude-Aufgabe“ einfügen und <b>Speichern</b>. Steht „An“, ist es fertig.</li></ol>
+      <li>Gibt es beim Auslöser ein <b>+</b> mit <b>API</b>: auswählen. Gibt es nur den Zeitplan (Aufgaben, die Claude im Chat angelegt hat), eine <b>eigene Sofort-Aufgabe</b> anlegen: <b>Neu</b> → „Manuell einrichten“, derselbe kurze Text wie unter „Claude-Aufgabe“ oben, nur Auslöser <b>API</b>, ein Repository auswählen, als Connector nur ha-mcp. Die Aufgabe nach Zeitplan läuft weiter wie bisher.</li>
+      <li><b>Token generieren</b>. Token und Adresse (Trigger-URL) dieser Aufgabe kopieren – der Token wird nur einmal angezeigt.</li>
+      <li>Hier bei „Sofort-Start der Claude-Aufgabe“ beides einfügen und <b>Speichern</b>. Steht „An“, ist es fertig.</li></ol>
+      <p><b>Token und Adresse gehören zusammen (neu in 1.8.2):</b> Ein Token gilt nur für die Aufgabe, bei der er erzeugt wurde. Wer nur den Token ersetzt, behält die alte Adresse – dann wird jeder Start abgelehnt. Ändert sich der kurze Text der Claude-Aufgabe, ihn in beiden Aufgaben ersetzen.</p>
       <p><b>Sicherheit:</b> Der Token geht nur über die Verbindung der Karte an Home Assistant (nicht über einen Dienst, also nicht in den Ereignisverlauf), wird getrennt von den übrigen Daten gespeichert und nie wieder angezeigt. „Token entfernen“ schaltet den Sofort-Start aus.</p>
       <p><b>Wann gestartet wird:</b> nur, wenn für die Recherche etwas offen ist (z. B. Video oder Noten nach einem Spiel, tägliche Recherche fällig) – sonst meldet die Zeile oben „nichts offen“. Höchstens alle 10 Minuten und 6-mal pro Stunde; Automationen können den Dienst pebs_bvb.aktualisieren mit „claude: true“ aufrufen.</p>`);
   }

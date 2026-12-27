@@ -107,6 +107,5 @@
 - Beim Nutzer so eingerichtet (14.12.2026): „peBs BVB-Infos – Recherche“ (Zeitplan alle 2 Stunden, im Chat angelegt,
   mit `update_trigger` änderbar) und „peBs BVB-Infos - Sofort ausführen“ (nur API, im Web angelegt – nur der Nutzer
   kann sie im Editor ändern); die Adresse im Sofort-Start zeigt auf die Sofort-Aufgabe.
-- README ist angepasst. Die Karte (Einstellungen → Sofort-Start und die Hilfe darunter: „Bei „Trigger“ auf +“) und
-  `kern.TEXT_TOKEN_FALSCH` beschreiben noch nur den Weg über die bestehende Aufgabe – bei der nächsten Änderung an der
-  Karte angleichen.
+- README, Karte (Einstellungen → Sofort-Start mit den Hinweisen unter Token und Adresse, Hilfe `_erklSofort`) und
+  `kern.TEXT_TOKEN_FALSCH` beschreiben beide Wege (ab 1.8.2).

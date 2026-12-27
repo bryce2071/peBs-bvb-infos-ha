@@ -74,7 +74,8 @@ ANFANG = datetime(2000, 1, 1, tzinfo=UTC)
 ANWEISUNG = Path(__file__).parent / "anweisung" / "arbeitsanweisung.md"
 AUFGABE = Path(__file__).parent / "anweisung" / "aufgabe.md"
 TEXT_TOKEN_FALSCH = ("Der Token sieht nicht richtig aus – er beginnt mit „sk-ant-“ und wird in claude.ai nur einmal "
-                     "angezeigt (geplante Aufgabe → Bearbeiten → bei „Trigger“ auf + → API → Token erzeugen).")
+                     "angezeigt (Aufgabe mit API-Auslöser → Bearbeiten → Token generieren; hat die Aufgabe nur einen "
+                     "Zeitplan, eine eigene Sofort-Aufgabe anlegen – siehe „Sofort-Start einrichten“).")
 TEXT_ADRESSE_FALSCH = ("Die Adresse muss so aussehen: https://api.anthropic.com/v1/claude_code/routines/trig_…/fire "
                        "(oder nur die Kennung trig_…).")
 
