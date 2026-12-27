@@ -109,3 +109,17 @@
   kann sie im Editor ändern); die Adresse im Sofort-Start zeigt auf die Sofort-Aufgabe.
 - README, Karte (Einstellungen → Sofort-Start mit den Hinweisen unter Token und Adresse, Hilfe `_erklSofort`) und
   `kern.TEXT_TOKEN_FALSCH` beschreiben beide Wege (ab 1.8.2).
+
+## Fragen an Claude als orange Zahl (ab 1.9.0, Regel für alle peBs-Karten mit „Claude fragen“)
+
+- Wunsch des Nutzers (27.12.2026): Alles, was er in Home Assistant in ein Claude-Feld eingibt, bekommt eine orange Zahl
+  und zählt in jedem Bereich mit, wo das geht – vom Absenden, bis die Antwort gesehen ist.
+- Der Baustein „Weitergeben“ (gleich in allen peBs-Karten, Stand peBs Assistent 1.97.0) schickt beim Fragen den Reiter
+  mit (`pebsReiter()` der Karte) und hat die Helfer `claudeAnzahl` (je Eintrag, Schlüssel wie bei
+  `PebsWeitergeben.knoepfe`), `claudeJeReiter` (Fragen ohne oder mit unbekanntem Reiter zählen beim angegebenen Reiter,
+  so ergeben die Reiter zusammen alle Fragen der Karte), `claudeZahl` (orange mit Sprechblase, `.pebs-claude-zahl`) und
+  `claudeNeu` (in `set hass`: neu zeichnen, wenn sich die Zahlen ändern). Daten: `sensor.pebs_assistent_in_arbeit`,
+  Attribute `claude_schluessel` und `claude_reiter`. peBs Menü-Zahlen färbt die Zahl grau, wenn „Fragen an Claude“ der
+  Karte nicht mitzählt.
+- Hier: Reiter über `claudeJeReiter` in `_tabsHtml` (ältere Fragen ohne Reiter bei „Nächstes Spiel“), Transfers mit eigener Zahl (`bvb-transfer-…`). Nächstes und letztes Spiel sind ganze Reiter – dort trägt der Knopf „Claude fragen“ die Zahl (peBs Menü-Zahlen). `set hass` baut bei `claudeNeu` neu (`_gebaut = false`). Hilfe: Absatz in den Erklärungen.
+- Neue Einträge mit „Claude fragen“ bekommen die Zahl ebenso, neue Bereiche die Summe ihrer Einträge.
