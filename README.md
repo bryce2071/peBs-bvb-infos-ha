@@ -124,3 +124,14 @@ type: custom:pebs-bvb-karte
 - Inoffiziell, keine Verbindung zu Borussia Dortmund, der DFL oder den Sendern. Logos, Trikotbilder und Videos werden
   nur von den offiziellen Seiten geladen bzw. eingebettet.
 - Lizenz: MIT
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE).
+
+## Haftungsausschluss
+
+Privates Hobbyprojekt – kostenlos und ohne Gewähr. Die Nutzung erfolgt auf eigene Gefahr; prüfe Ergebnisse und
+Einstellungen selbst, bevor du dich darauf verlässt.
+
+*Private hobby project, provided free of charge and without any warranty – use at your own risk.*
