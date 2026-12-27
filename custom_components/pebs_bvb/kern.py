@@ -415,18 +415,22 @@ class BvbKern:
         gesperrt = self._abgelehnt()
         for spiel, nach in ziele:
             key = spiel["key"]
-            if nach and not (self.daten["auto"]["videos"].get(key) or (self.daten["berichte"].get(key) or {}).get("video")):
+            aktuell = self._zusammenfassung(key)
+            # gesucht wird, solange keine da ist – und solange die vorhandene englisch ist (Deutsch hat Vorrang)
+            englisch = bool(aktuell) and aktuell.get("herkunft") != "manuell" and logik.clip_sprache(aktuell) == "en"
+            if nach and (not aktuell or englisch):
                 # was schon in einer anderen Rubrik steht (z. B. von Hand als Interview eingetragen), nicht noch einmal
                 belegt = gesperrt | {logik.video_schluessel(c.get("url")) for c in self.daten["clips"].get(key) or []}
                 treffer = logik.highlight_finden(videos, spiel, belegt)
+                if treffer and englisch and logik.SPRACH_RANG.get(logik.clip_sprache(treffer), 1) >= logik.SPRACH_RANG["en"]:
+                    treffer = None  # eine andere englische Fassung ersetzt die vorhandene nicht
                 if treffer:
                     self.daten["auto"]["videos"][key] = {**treffer, "gefunden": logik.iso(jetzt),
                                                          "hinzugefuegt": logik.iso(jetzt)}
                     vids = self.daten["auto"]["videos"]
                     for alt in sorted(vids, key=lambda k: vids[k].get("gefunden") or "")[:-10]:
                         vids.pop(alt, None)
-            zus = logik.video_schluessel(((self.daten["berichte"].get(key) or {}).get("video")
-                                          or self.daten["auto"]["videos"].get(key) or {}).get("url"))
+            zus = logik.video_schluessel((self._zusammenfassung(key) or {}).get("url"))
             gefunden = [c for c in logik.clips_finden(videos, spiel, gesperrt, nur_vor=not nach)
                         if logik.video_schluessel(c["url"]) != zus]
             if gefunden:
@@ -437,16 +441,29 @@ class BvbKern:
     # ------------------------------------------------------------ Weitere Videos je Spiel
 
     def _clips_von(self, key: str) -> list[dict[str, Any]]:
+        """Weitere Videos eines Spiels zum Anzeigen: ohne Ausgeblendete, von Hand Eingetragenes zuerst, dann Deutsch."""
         gesperrt = self._abgelehnt()
-        return [c for c in self.daten.get("clips", {}).get(key) or []
-                if logik.video_schluessel(c.get("url")) not in gesperrt]
+        return logik.clips_sortieren([c for c in self.daten.get("clips", {}).get(key) or []
+                                      if logik.video_schluessel(c.get("url")) not in gesperrt])
+
+    def _zusammenfassung(self, key: str) -> dict[str, Any] | None:
+        """Die angezeigte Zusammenfassung eines Spiels: von Hand Eingetragenes gilt immer; sonst hat ein
+        deutschsprachiges Video Vorrang (z. B. ZDF vor der englischen Fassung von bundesliga.com) – bei Gleichstand
+        die aus der Recherche bzw. von Hand, dann die von der eigenen Suche gefundene."""
+        gesperrt = self._abgelehnt()
+        kandidaten = [v for v in ((self.daten["berichte"].get(key) or {}).get("video"), self.daten["auto"]["videos"].get(key))
+                      if isinstance(v, dict) and v.get("url") and logik.video_schluessel(v["url"]) not in gesperrt]
+        if not kandidaten:
+            return None
+        if kandidaten[0].get("herkunft") == "manuell":
+            return kandidaten[0]
+        return min(kandidaten, key=lambda v: logik.SPRACH_RANG.get(logik.clip_sprache(v), 1))
 
     def _clips_speichern(self, key: str, neu: list[dict[str, Any]]) -> None:
         """Weitere Videos eines Spiels ergänzen – ohne Ausgeblendete und ohne die Zusammenfassung selbst. Videos, die
         schon da waren, behalten ihre Hinzufügezeit (die Suche findet sie bei jedem Abruf wieder)."""
         clips = self.daten.setdefault("clips", {})
-        zus = logik.video_schluessel(((self.daten["berichte"].get(key) or {}).get("video")
-                                      or self.daten["auto"]["videos"].get(key) or {}).get("url"))
+        zus = logik.video_schluessel((self._zusammenfassung(key) or {}).get("url"))
         neu = [c for c in neu if not zus or logik.video_schluessel(c.get("url")) != zus]
         vorher = {logik.video_schluessel(c.get("url")): c for c in clips.get(key) or [] if isinstance(c, dict)}
         clips[key] = logik.clips_vereinen(clips.get(key), neu, self._abgelehnt())
@@ -681,15 +698,14 @@ class BvbKern:
             naechstes["live"] = auto["live"].get(naechstes["key"])
             naechstes["clips"] = [mit_neu(c) for c in self._clips_von(naechstes["key"])]
         # Letztes Spiel und die davor (zur Auswahl in der Karte), neuestes zuerst
-        gesperrt = self._abgelehnt()
         letzte_spiele = []
         for s in reversed([s for s in spiele if s.get("zustand") == "beendet"][-LETZTE_SPIELE:]):
             e = dict(s)
             bericht = d["berichte"].get(e["key"])
             e["bericht"] = bericht
             e["live"] = auto["live"].get(e["key"])
-            video = (bericht or {}).get("video") or auto["videos"].get(e["key"])
-            e["video"] = mit_neu(video) if video and logik.video_schluessel(video.get("url")) not in gesperrt else None
+            video = self._zusammenfassung(e["key"])
+            e["video"] = mit_neu(video) if video else None
             e["clips"] = [mit_neu(c) for c in self._clips_von(e["key"])]
             e["suche_bis"] = logik.nachbereitung_bis(e)
             e["bester"] = logik.bester_spieler(bericht)
@@ -735,6 +751,19 @@ class BvbKern:
                           "offen": logik.offene_aufgaben(self._zustand(jetzt), jetzt),
                           "protokoll": logik.protokoll_ansicht(d.get("protokoll"), d.get("lauf_offen"), jetzt)},
         }
+
+    def _nur_englisch(self, key: str, mit_zusammenfassung: bool) -> list[str]:
+        """Rubriken eines Spiels, in denen nur englische Videos stehen (für die Suche nach einer deutschen Fassung)."""
+        if not key:
+            return []
+        je_art: dict[str, list[str]] = {}
+        for c in self._clips_von(key):  # von Hand Eingetragenes hat der Nutzer so gewollt – zählt nie als „nur englisch“
+            je_art.setdefault(c.get("art") or "", []).append("manuell" if c.get("herkunft") == "manuell"
+                                                             else logik.clip_sprache(c))
+        zus = self._zusammenfassung(key) if mit_zusammenfassung else None
+        if zus:
+            je_art["zusammenfassung"] = ["manuell" if zus.get("herkunft") == "manuell" else logik.clip_sprache(zus)]
+        return sorted(art for art, sprachen in je_art.items() if art and sprachen and all(x == "en" for x in sprachen))
 
     def _zustand(self, jetzt: datetime) -> dict[str, Any]:
         spiele = self._spiele_vereint()
@@ -829,6 +858,8 @@ class BvbKern:
         if not key and not ziel:
             _, letztes = logik.naechstes_und_letztes(self._spiele_vereint(), jetzt)
             key = (letztes or {}).get("key") or ""
+        if key and not ziel:  # ohne Link: die Zusammenfassung, die gerade angezeigt wird
+            ziel = logik.video_schluessel((self._zusammenfassung(key) or {}).get("url"))
         clips = self.daten.setdefault("clips", {})
         schluessel = [key] if key else sorted(set(self.daten["berichte"]) | set(self.daten["auto"]["videos"]) | set(clips))
         gefunden: tuple[str, dict[str, Any]] | None = None
@@ -993,6 +1024,9 @@ class BvbKern:
                 "letztes_spiel": sorted({c["art"] for c in self._clips_von(letztes.get("key") or "")}
                                         | ({"zusammenfassung"} if letztes.get("video") else set())),
                 "naechstes_spiel": sorted({c["art"] for c in self._clips_von(naechstes.get("key") or "")}),
+                # Deutsch hat Vorrang: in diesen Rubriken steht bisher nur eine englische Fassung
+                "nur_englisch": {"letztes_spiel": self._nur_englisch(letztes.get("key") or "", True),
+                                 "naechstes_spiel": self._nur_englisch(naechstes.get("key") or "", False)},
             },
             "selbst_geholt": "Bundesliga-Spielplan, -Ergebnisse, -Tabelle und -Torschützen (OpenLigaDB), "
                              "Live-Statistik (ESPN), News (Google News, kicker) und Videos der youtube_kanaele holt "
@@ -1081,7 +1115,11 @@ class BvbKern:
                 b["video"]["hinzugefuegt"] = self._hinzugefuegt(key, b["video"].get("url"), jetzt_iso or "")
                 sch = logik.video_schluessel(b["video"].get("url"))
                 gleich = [c for c in self.daten["clips"].get(key) or [] if logik.video_schluessel(c.get("url")) == sch]
-                if any(c.get("herkunft") == "manuell" for c in gleich):
+                von_hand = (self.daten["berichte"].get(key) or {}).get("video") or {}
+                if von_hand.get("herkunft") == "manuell" and logik.video_schluessel(von_hand.get("url")) != sch:
+                    fehler.append("spielbericht.video: der Nutzer hat die Zusammenfassung von Hand eingetragen – sie bleibt")
+                    b["video"] = None
+                elif any(c.get("herkunft") == "manuell" for c in gleich):
                     fehler.append("spielbericht.video: wurde in der Karte einer anderen Rubrik zugeordnet – nicht als "
                                   "Zusammenfassung vorschlagen")
                     b["video"] = None

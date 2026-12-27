@@ -606,3 +606,63 @@ async def test_lesestand_nach_update(hass):
     kern._clips_speichern(key, [{"art": "interview", "url": "https://youtu.be/LLLLLLLLLLL", "herkunft": "youtube"}])
     kern._fertig()
     assert kern.ansicht["neu"]["letztes"] == 1
+
+
+@pytest.mark.asyncio
+async def test_deutsch_hat_vorrang(hass):
+    kern = await _einrichten(hass)
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {
+        "youtube_kanaele": [{"name": "Sportschau Fußball", "id": "UC" + "b" * 22}]}})
+    _uhr(13, 12, 0)
+    spiel = {"anpfiff": "2026-12-12T15:30:00+01:00", "gegner": "FC Augsburg", "wettbewerb": "Bundesliga"}
+    # Die Recherche bringt zuerst nur die englische Zusammenfassung (bundesliga.com) …
+    englisch = {"url": "https://www.bundesliga.com/en/bundesliga/videos/highlights-dortmund-augsburg-1",
+                "titel": "Highlights | Borussia Dortmund vs. FC Augsburg | Matchday 13", "quelle": "bundesliga.com"}
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+        "spiel": spiel, "video": englisch}}})
+    assert kern.ansicht["letztes"]["video"]["quelle"] == "bundesliga.com"
+    offen = await _dienst(hass, "offene_recherche")
+    assert offen["kontext"]["videos_vorhanden"]["nur_englisch"]["letztes_spiel"] == ["zusammenfassung"]
+    # … die eigene Suche sucht weiter und findet eine im deutschen Kanal – die hat Vorrang
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    assert kern.ansicht["letztes"]["video"]["id"] == "BBBBBBBBBBB"
+    offen = await _dienst(hass, "offene_recherche")
+    assert "zusammenfassung" not in offen["kontext"]["videos_vorhanden"]["nur_englisch"]["letztes_spiel"]
+    # „Ausblenden“ ohne Link trifft die angezeigte Zusammenfassung – danach steht wieder die englische da
+    w = await _dienst(hass, "video_ausblenden", {"key": "2026-12-12|augsburg"})
+    assert w["ausgeblendet"].endswith("BBBBBBBBBBB")
+    assert kern.ansicht["letztes"]["video"]["quelle"] == "bundesliga.com"
+    # Von Hand eingetragen gilt immer – auch eine englische Fassung
+    ha_attrappe.SITZUNG.seiten["youtube.com/oembed"] = (200, json.dumps({"title": "", "author_name": ""}))
+    await _dienst(hass, "video_hinzufuegen", {"url": "https://www.youtube.com/watch?v=MMMMMMMMMMM", "art": "zusammenfassung",
+                                               "titel": "Highlights | Dortmund vs. Augsburg | Matchday 13"})
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    assert kern.ansicht["letztes"]["video"]["url"].endswith("MMMMMMMMMMM")
+    offen = await _dienst(hass, "offene_recherche")  # was er von Hand eingetragen hat, sucht Claude nicht neu
+    assert offen["kontext"]["videos_vorhanden"]["nur_englisch"]["letztes_spiel"] == []
+    antwort = await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+        "spiel": spiel, "video": {"url": "https://www.youtube.com/watch?v=NNNNNNNNNNN", "titel": "Highlights, 13. Spieltag"}}}})
+    assert any("von Hand" in f for f in antwort["fehler"])
+    assert kern.ansicht["letztes"]["video"]["url"].endswith("MMMMMMMMMMM")
+    # Pressekonferenz: die englische Fassung weicht, sobald die deutsche kommt; Interviews: Deutsch zuerst
+    await _dienst(hass, "video_ausblenden", {"url": "https://www.youtube.com/watch?v=CCCCCCCCCCC"})  # deutsche PK der Suche
+    kern._clips_speichern("2026-12-12|augsburg", [
+        {"art": "pk_nach", "url": "https://www.youtube.com/watch?v=EEEEEEEEEEE", "herkunft": "youtube",
+         "titel": "Kovac: “We Didn’t Deserve More Today” | Press Conference", "hinzugefuegt": ""},
+        {"art": "interview", "url": "https://www.youtube.com/watch?v=QQQQQQQQQQQ", "herkunft": "youtube",
+         "titel": "Interview with Veerman & Meyer | BVB - FC Augsburg 4:2", "hinzugefuegt": ""}])
+    kern._fertig()
+    offen = await _dienst(hass, "offene_recherche")
+    assert "pk_nach" in offen["kontext"]["videos_vorhanden"]["nur_englisch"]["letztes_spiel"]
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+        "spiel": spiel, "clips": [
+            {"art": "pk_nach", "url": "https://www.youtube.com/watch?v=RRRRRRRRRRR",
+             "titel": "„Kompliment an die Mannschaft!“ | PK mit Kovac | BVB – FC Augsburg", "quelle": "Borussia Dortmund"},
+            {"art": "interview", "url": "https://www.youtube.com/watch?v=SSSSSSSSSSS",
+             "titel": "„Wir mussten leiden“ | Borussia Dortmund - FC Augsburg", "quelle": "Sky Sport Bundesliga"}]}}})
+    clips = kern.ansicht["letztes"]["clips"]
+    assert [c["url"][-11:] for c in clips if c["art"] == "pk_nach"] == ["RRRRRRRRRRR"]
+    interviews = [c["url"][-11:] for c in clips if c["art"] == "interview"]
+    assert interviews.index("SSSSSSSSSSS") < interviews.index("QQQQQQQQQQQ")
+    offen = await _dienst(hass, "offene_recherche")
+    assert offen["kontext"]["videos_vorhanden"]["nur_englisch"]["letztes_spiel"] == []

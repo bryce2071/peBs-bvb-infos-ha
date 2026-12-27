@@ -34,7 +34,8 @@ with injuries, transfers and news. German user interface.*
   Spiel**. Gesucht wird **bis 3 Tage nach dem Spiel** oder bis alles da ist; **„Jetzt suchen“** startet die Suche
   sofort, **„Ausblenden“** verwirft ein unpassendes Video für immer, **„Video hinzufügen“** trägt einen Link selbst ein.
   Die letzten fünf Spiele lassen sich oben auswählen. Videos, deren Kanal das Einbetten sperrt, erscheinen als
-  Vorschaubild mit Link zu YouTube.
+  Vorschaubild mit Link zu YouTube. **Deutschsprachige Videos haben Vorrang** (ab 1.10.0): Gibt es eine deutsche
+  Fassung, steht sie oben bzw. ersetzt die englische Pressekonferenz oder Zusammenfassung.
 - **Hinzugefügt und NEU:** Über jedem Video stehen Datum und Uhrzeit, wann es dazukam (bleibt immer stehen); das
   zuletzt hinzugefügte Video trägt bis zu 7 Tage lang ein gelbes **NEU** – kommt ein neueres dazu, nur noch dieses.
 - **Pressekonferenz vor dem Spiel** im Reiter „Nächstes Spiel“ (ab 4 Tagen vorher).

@@ -1131,16 +1131,66 @@ def youtube_lesen(inhalt: str, kanal: str) -> list[dict[str, Any]]:
 
 _HIGHLIGHT_WOERTER = ("highlight", "zusammenfassung", "alle tore", "spielbericht", "extended", "recap")
 
+# Deutschsprachige Videos haben Vorrang (ab 1.10.0): Rang 0 Deutsch, 1 unklar, 2 Englisch
+SPRACH_RANG = {"de": 0, "": 1, "en": 2}
+_DEUTSCH = {"der", "die", "das", "den", "dem", "und", "mit", "nach", "vor", "gegen", "im", "zum", "zur", "beim", "vom",
+            "ist", "sind", "nicht", "kein", "keine", "wir", "ich", "uns", "schon", "noch", "auch", "heute", "mehr", "sieg",
+            "spiel", "trainer", "mannschaft", "tor", "tore", "unter", "über", "auf", "für", "ein", "eine", "einen",
+            "sagt", "sagen", "zu", "aus", "bei", "wie", "jetzt", "hat", "haben", "war"}
+_DEUTSCH_STARK = ("pressekonferenz", "spieltag", "zusammenfassung", "stimmen", " pk ", "„")
+_ENGLISCH = {"the", "we", "and", "with", "after", "before", "vs", "today", "our", "is", "are", "were", "it", "it's",
+             "of", "on", "for", "to", "didn't", "don't", "can't", "won't", "won", "win", "lost", "against", "deserve",
+             "deserved", "goal", "goals", "this", "that", "what", "how", "why", "my", "you", "your", "every", "first"}
+_ENGLISCH_STARK = ("press conference", "interview with", "matchday", "reaction", "post-match", "pre-match")
+
+
+def _sprachpunkte(t: str) -> tuple[int, int]:
+    tl = f" {t.lower().replace(chr(0x2019), chr(39))} "
+    woerter = re.findall(r"[a-zäöüß']+", tl)
+    de = sum(1 for w in woerter if w in _DEUTSCH) + sum(2 for w in _DEUTSCH_STARK if w in tl)
+    de += 1 if re.search(r"[äöüß]", tl) else 0
+    en = sum(1 for w in woerter if w in _ENGLISCH) + sum(2 for w in _ENGLISCH_STARK if w in tl)
+    return de, en
+
+
+def sprache_raten(titel: Any, beschreibung: Any = "") -> str:
+    """Sprache eines Videos nach dem Titel, bei Gleichstand nach der Beschreibung: "de", "en" oder "" (unklar)."""
+    for t in (titel, beschreibung):
+        de, en = _sprachpunkte(text(t, 2000))
+        if de != en:
+            return "de" if de > en else "en"
+    return ""
+
+
+def clip_sprache(v: Any) -> str:
+    """Sprache eines gespeicherten Videos: wie beim Finden geraten, sonst aus Titel und Beschreibung."""
+    if not isinstance(v, dict):
+        return ""
+    return v.get("sprache") or sprache_raten(v.get("titel"), v.get("beschreibung"))
+
+
+def clips_sortieren(werte: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Reihenfolge der weiteren Videos: von Hand Eingetragenes zuerst, dann Deutsch, unklar, Englisch (sonst wie
+    bisher). Eine Pressekonferenz gibt es je Spiel nur einmal – die englische Fassung fällt weg, sobald eine deutsche
+    da ist (nicht bei Interviews, nie bei von Hand Eingetragenem)."""
+    aus = sorted(werte, key=lambda c: (0 if c.get("herkunft") == "manuell" else 1, SPRACH_RANG.get(clip_sprache(c), 1)))
+    for art in ("pk_nach", "pk_vor"):
+        if any(c.get("art") == art and clip_sprache(c) == "de" for c in aus):
+            aus = [c for c in aus if not (c.get("art") == art and clip_sprache(c) == "en"
+                                          and c.get("herkunft") != "manuell")]
+    return aus
+
 
 def highlight_finden(videos: list[dict[str, Any]], spiel: dict[str, Any], abgelehnt: Any = ()
                      ) -> dict[str, Any] | None:
     """Offizielles Zusammenfassungs-Video zum Spiel: BVB und Gegner im Titel, „Highlights“/„Zusammenfassung“, nach
-    dem Anpfiff veröffentlicht, nicht ausgeblendet. Reihenfolge der Kanäle = Vorrang."""
+    dem Anpfiff veröffentlicht, nicht ausgeblendet. Deutschsprachiges hat Vorrang, sonst die Reihenfolge der Kanäle."""
     anpfiff = zeit(spiel.get("anpfiff"))
     if not anpfiff:
         return None
     gegner = spiel.get("gegner") or ""
     gesperrt = set(abgelehnt or ())
+    treffer: list[dict[str, Any]] = []
     for v in videos:
         if video_schluessel(v.get("url")) in gesperrt:
             continue
@@ -1156,8 +1206,8 @@ def highlight_finden(videos: list[dict[str, Any]], spiel: dict[str, Any], abgele
         veroeff = zeit(v.get("datum"))
         if veroeff and not (anpfiff + timedelta(minutes=60) <= veroeff <= anpfiff + timedelta(days=4)):
             continue
-        return v
-    return None
+        treffer.append(v)
+    return min(treffer, key=lambda v: SPRACH_RANG.get(clip_sprache(v), 1)) if treffer else None
 
 
 def youtube_id(url: str) -> str:
@@ -1237,9 +1287,7 @@ def clips_vereinen(alt: list[dict[str, Any]] | None, neu: list[dict[str, Any]], 
                 aus[sch]["art"] = c.get("art") or vorher.get("art")
         else:
             aus[sch] = dict(c)
-    werte = list(aus.values())
-    werte.sort(key=lambda c: 0 if c.get("herkunft") == "manuell" else 1)
-    return werte[:MAX_CLIPS]
+    return clips_sortieren(list(aus.values()))[:MAX_CLIPS]
 
 
 def video_neu_zeit(videos: Any, bisher: Any) -> str:
@@ -1284,7 +1332,8 @@ def clip_art_raten(titel: str, beschreibung: str, datum: datetime | None, anpfif
 def clips_finden(videos: list[dict[str, Any]], spiel: dict[str, Any], abgelehnt: Any = (), nur_vor: bool = False
                  ) -> list[dict[str, Any]]:
     """Interviews und Pressekonferenzen zum Spiel in den Videos der offiziellen Kanäle: BVB und Gegner in Titel
-    oder Beschreibung, passende Zeit (vor dem Spiel: bis PK_VOR_TAGE Tage vorher, danach: bis 4 Tage)."""
+    oder Beschreibung, passende Zeit (vor dem Spiel: bis PK_VOR_TAGE Tage vorher, danach: bis 4 Tage). Je Rubrik
+    höchstens 2, deutschsprachige zuerst; gibt es eine deutsche Pressekonferenz, entfällt die englische Fassung."""
     anpfiff = zeit(spiel.get("anpfiff"))
     if not anpfiff:
         return []
@@ -1292,7 +1341,6 @@ def clips_finden(videos: list[dict[str, Any]], spiel: dict[str, Any], abgelehnt:
     g_teile = teile(gegner) - _MEHRDEUTIG or teile(gegner)
     gesperrt = set(abgelehnt or ())
     aus: list[dict[str, Any]] = []
-    je_art: dict[str, int] = {}
     for v in videos:
         if video_schluessel(v.get("url")) in gesperrt or any(a["url"] == v.get("url") for a in aus):
             continue
@@ -1310,12 +1358,12 @@ def clips_finden(videos: list[dict[str, Any]], spiel: dict[str, Any], abgelehnt:
         if not nur_vor and not (anpfiff - timedelta(days=PK_VOR_TAGE) <= veroeff <= anpfiff + timedelta(days=4)):
             continue
         art = clip_art_raten(titel, beschreibung, veroeff, anpfiff)
-        if not art or (nur_vor and art != "pk_vor") or je_art.get(art, 0) >= 2:
+        if not art or (nur_vor and art != "pk_vor"):
             continue
-        je_art[art] = je_art.get(art, 0) + 1
         aus.append({"art": art, "url": v["url"], "titel": text(titel, 160), "quelle": v.get("quelle") or "",
-                    "datum": v.get("datum") or "", "herkunft": "youtube"})
-    return aus
+                    "datum": v.get("datum") or "", "herkunft": "youtube", "sprache": sprache_raten(titel, beschreibung)})
+    aus = clips_sortieren(aus)
+    return [c for i, c in enumerate(aus) if sum(1 for x in aus[:i] if x["art"] == c["art"]) < 2]
 
 
 # ---------------------------------------------------------------- Was soll Claude recherchieren?

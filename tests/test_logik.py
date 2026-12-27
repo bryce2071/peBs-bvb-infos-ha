@@ -495,3 +495,55 @@ def test_protokoll():
         prot, lauf = logik.protokoll_speichern(prot, lauf, "tv", [], [], {"text": f"Lauf {i}"},
                                                t0 + timedelta(days=1, minutes=i))
     assert len(prot) == 50 and prot[0]["text"] == "Lauf 59"
+
+
+def test_deutsch_hat_vorrang():
+    # Sprache nach dem Titel (bei Gleichstand nach der Beschreibung) – Titel aus echten Kanälen
+    beispiele = {
+        "„Wir mussten leiden“ | Borussia Dortmund - FC Augsburg | Bundesliga Interviews 2026/27": "de",
+        "Interview with Veerman & Meyer | BVB - FC Augsburg 4:2": "en",
+        "„Kompliment an die Mannschaft!“ | PK mit Kovac & Baum | BVB – FC Augsburg 4:2": "de",
+        "BVB FURIOS: Standard-Irrsinn gegen Augsburg! FC Bayern unter Druck! Das sagen die Trainer zum Spiel!": "de",
+        "Live: Pressekonferenz mit Niko Kovac | Leipzig - BVB": "de",
+        "Kovac: “We Didn’t Deserve Any More Today” | Press Conference": "en",
+        "\"Das tut schon weh\" | RB Leipzig - Borussia Dortmund | Bundesliga Interviews 2026/27": "de",
+        "RB Leipzig - Borussia Dortmund Highlights Bundesliga, 14. Spieltag | Sportschau": "de",
+        "Highlights | Borussia Dortmund vs. FC Augsburg | Matchday 13 – Bundesliga 2026/27": "en",
+        "Borussia Dortmund - FC Augsburg | Bundesliga Highlights": "",
+    }
+    for titel, sprache in beispiele.items():
+        assert logik.sprache_raten(titel) == sprache, titel
+    assert logik.sprache_raten("BVB - RB Leipzig", "Die Stimmen nach dem Spiel") == "de"
+    spiel = {"anpfiff": "2026-12-19T17:30:00+00:00", "gegner": "RB Leipzig"}
+
+    def vid(zeichen: str, titel: str, stunde: int, beschreibung: str = "", tag: int = 19) -> dict:
+        return {"titel": titel, "beschreibung": beschreibung, "url": f"https://www.youtube.com/watch?v={zeichen * 11}",
+                "datum": f"2026-12-{tag}T{stunde}:00:00+00:00", "quelle": "Borussia Dortmund"}
+
+    en_pk = vid("E", "Kovac: “We Didn’t Deserve Any More Today” | Press Conference", 21, "RB Leipzig vs. Borussia Dortmund")
+    de_pk = vid("D", "„Heute nicht mehr verdient“ | PK mit Kovac | RB Leipzig – BVB", 22)
+    en_iv = vid("F", "Interview with Bellingham | RB Leipzig - BVB", 20)
+    de_iv = vid("G", "„Das tut schon weh“ | RB Leipzig - Borussia Dortmund | Interviews", 20)
+    de_iv2 = vid("H", "Stimmen nach dem Spiel | RB Leipzig - BVB", 21)
+    # Ohne deutsche Fassung bleibt die englische Pressekonferenz
+    nur_en = logik.clips_finden([en_pk], spiel)
+    assert [(c["art"], c["sprache"]) for c in nur_en] == [("pk_nach", "en")]
+    # Mit deutscher Fassung entfällt sie; je Rubrik höchstens 2, Deutsch zuerst
+    beide = logik.clips_finden([en_iv, en_pk, de_pk, de_iv, de_iv2], spiel)
+    assert [c["url"][-11:] for c in beide if c["art"] == "pk_nach"] == ["DDDDDDDDDDD"]
+    assert [c["url"][-11:] for c in beide if c["art"] == "interview"] == ["GGGGGGGGGGG", "HHHHHHHHHHH"]
+    # Zusammenführen: kommt die deutsche Pressekonferenz später (z. B. aus der Recherche), fällt die englische weg –
+    # außer sie wurde von Hand eingetragen; Interviews bleiben alle, Deutsch zuerst
+    alt = [{"art": "pk_nach", "url": en_pk["url"], "titel": en_pk["titel"], "herkunft": "youtube"}]
+    neu = [{"art": "pk_nach", "url": de_pk["url"], "titel": de_pk["titel"], "herkunft": "recherche"}]
+    assert [c["url"][-11:] for c in logik.clips_vereinen(alt, neu)] == ["DDDDDDDDDDD"]
+    alt[0]["herkunft"] = "manuell"
+    assert [c["url"][-11:] for c in logik.clips_vereinen(alt, neu)] == ["EEEEEEEEEEE", "DDDDDDDDDDD"]
+    iv = logik.clips_vereinen([{"art": "interview", "url": en_iv["url"], "titel": en_iv["titel"], "herkunft": "youtube"}],
+                              [{"art": "interview", "url": de_iv["url"], "titel": de_iv["titel"], "herkunft": "youtube"}])
+    assert [c["url"][-11:] for c in iv] == ["GGGGGGGGGGG", "FFFFFFFFFFF"]
+    # Zusammenfassung: Deutsch vor Englisch, auch wenn der englische Kanal zuerst kommt; sonst die englische
+    hl_en = vid("J", "Highlights | RB Leipzig vs. Borussia Dortmund | Matchday 14", 10, tag=20)
+    hl_de = vid("K", "RB Leipzig - Borussia Dortmund Highlights Bundesliga, 14. Spieltag | Sportschau", 18, tag=20)
+    assert logik.highlight_finden([hl_en, hl_de], spiel)["url"] == hl_de["url"]
+    assert logik.highlight_finden([hl_en], spiel)["url"] == hl_en["url"]
