@@ -13,6 +13,9 @@ kicker, alle Medien) – mit Link zu bvb.de.
 live data, ratings, best player, official highlight video, fixtures, tables, top scorers (league and BVB only), squad
 with injuries, transfers and news. German user interface.*
 
+> **Start von Home Assistant (ab 1.9.1):** Neu geholt wird erst, wenn Home Assistant fertig gestartet ist – so hält das
+> Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
+
 ## Funktionen
 
 - **Nächstes Spiel:** Wettbewerb, Runde, Datum, Anpfiff mit Countdown, Stadion, Ort, Land, Heim/Auswärts. Großes

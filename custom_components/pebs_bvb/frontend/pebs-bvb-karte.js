@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.9.0";
+const VERSION = "1.9.1";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -3379,6 +3379,7 @@ class PebsBvbKarte extends HTMLElement {
 
   _erklEinstellungen() {
     return this._erkl("Woher kommen die Daten?", `<ul>
+      <li><b>Nach einem Neustart (neu in 1.9.1):</b> Neu geholt wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.</li>
       <li><b>OpenLigaDB</b> (kostenlos, ohne Anmeldung): Bundesliga-Spielplan, Ergebnisse, Tabelle, Torschützen, direkter Vergleich in der Liga.</li>
       <li><b>ESPN</b>: Live-Stand, Ereignisse, Statistik und Aufstellung während und nach dem Spiel – in allen Wettbewerben.</li>
       <li><b>Google News und kicker</b>: News, alle 30 Minuten.</li>

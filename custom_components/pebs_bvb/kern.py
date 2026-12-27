@@ -15,7 +15,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -67,6 +66,7 @@ from .const import (
     VIDEO_ARTEN,
     VIDEO_SUCHE_STUNDEN,
 )
+from .nach_start import async_call_later, async_track_time_interval
 from .quellen import Quellen, QuellenFehler
 
 _LOGGER = logging.getLogger(__name__)
@@ -130,6 +130,7 @@ class BvbKern:
         self._faellig: dict[str, datetime] = {}
         self._sperre = asyncio.Lock()
         self._ab: Any = None
+        self._ab_erster: Any = None
         self.aufgabe = ""
 
     # ------------------------------------------------------------ Laden, Start, Speichern
@@ -191,12 +192,15 @@ class BvbKern:
 
     async def async_start(self) -> None:
         self._ab = async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT))
-        self.hass.async_create_task(self._takt())
+        self._ab_erster = async_call_later(self.hass, 1, self._takt)  # gleich nach dem Start von Home Assistant
 
     async def async_stop(self) -> None:
         if self._ab:
             self._ab()
             self._ab = None
+        if self._ab_erster:
+            self._ab_erster()
+            self._ab_erster = None
         await self.store.async_save(self.daten)
 
     def _speichern(self) -> None:

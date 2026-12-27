@@ -17,6 +17,14 @@ from custom_components.pebs_bvb.const import DOMAIN
 BERLIN = ha_attrappe.ZEITZONE
 
 
+async def _erster_abruf(hass: Any, kern: Any) -> None:
+    """Der erste Abruf läuft erst nach dem Start von Home Assistant (nach_start.py) – hier gleich, ohne die Uhr zu stellen."""
+    erster = [e for e in hass.spaeter if e[1] == kern._takt]
+    assert len(erster) == 1 and not getattr(hass, "aufgaben", [])
+    hass.spaeter.remove(erster[0])
+    await erster[0][1](ha_attrappe.UHR.now())
+
+
 async def _einrichten(hass: Any) -> Any:
     ha_attrappe.SITZUNG.seiten = seiten_standard()
     await pebs_bvb.async_setup(hass, {})
@@ -24,8 +32,7 @@ async def _einrichten(hass: Any) -> Any:
     hass.config_entries.liste.append(eintrag)
     await pebs_bvb.async_setup_entry(hass, eintrag)
     eintrag.state = ha_attrappe.ConfigEntryState.LOADED
-    for aufgabe in getattr(hass, "aufgaben", []):
-        await aufgabe
+    await _erster_abruf(hass, eintrag.runtime_data)
     hass.aufgaben = []
     return eintrag.runtime_data
 
@@ -68,8 +75,7 @@ async def test_quelle_faellt_aus(hass):
     eintrag = ha_attrappe.ConfigEntry(hass, {}, domain=DOMAIN)
     hass.config_entries.liste.append(eintrag)
     await pebs_bvb.async_setup_entry(hass, eintrag)
-    for aufgabe in hass.aufgaben:
-        await aufgabe
+    await _erster_abruf(hass, eintrag.runtime_data)
     a = eintrag.runtime_data.ansicht
     assert "404" in a["status"]["openliga"]["fehler"]
     assert a["naechstes"] is None and a["spiele"] == []
