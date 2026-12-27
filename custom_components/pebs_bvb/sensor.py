@@ -22,7 +22,8 @@ def geraet(entry_id: str) -> DeviceInfo:
 async def async_setup_entry(hass: HomeAssistant, entry: Any, async_add_entities: AddEntitiesCallback) -> None:
     kern = entry.runtime_data
     async_add_entities([NaechstesSpielSensor(kern, entry.entry_id), SehbarSensor(kern, entry.entry_id),
-                        TabellenplatzSensor(kern, entry.entry_id), LetztesSpielSensor(kern, entry.entry_id)])
+                        TabellenplatzSensor(kern, entry.entry_id), LetztesSpielSensor(kern, entry.entry_id),
+                        UngeleseneNewsSensor(kern, entry.entry_id), NeuLetztesSpielSensor(kern, entry.entry_id)])
 
 
 class _Basis(SensorEntity):
@@ -141,3 +142,35 @@ class LetztesSpielSensor(_Basis):
         return {"gegner": l.get("gegner"), "heimspiel": l.get("heimspiel"), "wettbewerb": l.get("wettbewerb"),
                 "anpfiff": l.get("anpfiff"), "bester_spieler": bester.get("name"),
                 "video": (l.get("video") or {}).get("url")}
+
+
+class UngeleseneNewsSensor(_Basis):
+    """Zähler am Reiter „News“ – auch für die Zahl im Menü."""
+
+    _attr_icon = "mdi:newspaper-variant-outline"
+
+    def __init__(self, kern: Any, entry_id: str) -> None:
+        super().__init__(kern, entry_id, "ungelesene_news")
+
+    @property
+    def native_value(self) -> int:
+        return (self._kern.ansicht.get("neu") or {}).get("news") or 0
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        a = self._kern.ansicht
+        return {"wichtig": sum(n["ungelesen"] for n in a.get("news_highlights") or []),
+                "neueste": [n["titel"] for n in a.get("news") or [] if n["ungelesen"]][:5]}
+
+
+class NeuLetztesSpielSensor(_Basis):
+    """Zähler am Reiter „Letztes Spiel“: neue Videos, Noten, Berichte … der letzten Spiele."""
+
+    _attr_icon = "mdi:new-box"
+
+    def __init__(self, kern: Any, entry_id: str) -> None:
+        super().__init__(kern, entry_id, "neu_letztes_spiel")
+
+    @property
+    def native_value(self) -> int:
+        return (self._kern.ansicht.get("neu") or {}).get("letztes") or 0

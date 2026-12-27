@@ -39,6 +39,12 @@
         "pk_nach": "Pressekonferenz nach dem Spiel",
         "pk_vor": "Pressekonferenz vor dem Spiel"
       }
+    },
+    "gelesen_alle": {
+      "options": {
+        "news": "Alle News",
+        "letztes": "Alles zu den letzten Spielen"
+      }
     }
   },
   "entity": {
@@ -60,6 +66,12 @@
       },
       "letztes_spiel": {
         "name": "Letztes Spiel"
+      },
+      "ungelesene_news": {
+        "name": "Ungelesene News"
+      },
+      "neu_letztes_spiel": {
+        "name": "Neues zum letzten Spiel"
       }
     }
   },
@@ -157,6 +169,24 @@
         "titel": {
           "name": "Titel",
           "description": "Optional – sonst der Titel von YouTube."
+        }
+      }
+    },
+    "gelesen": {
+      "name": "Als gelesen abhaken",
+      "description": "News oder Neues zu den letzten Spielen als gelesen markieren; die Zähler gehen entsprechend zurück.",
+      "fields": {
+        "eintraege": {
+          "name": "Einträge",
+          "description": "Kennungen der Einträge (macht die Karte)."
+        },
+        "alle": {
+          "name": "Alle",
+          "description": "Statt einzelner Einträge alles in diesem Bereich."
+        },
+        "rueckgaengig": {
+          "name": "Rückgängig",
+          "description": "Das letzte Abhaken zurücknehmen (10 Minuten lang)."
         }
       }
     }

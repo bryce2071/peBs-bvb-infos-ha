@@ -87,3 +87,19 @@ video_hinzufuegen:
     titel:
       selector:
         text:
+gelesen:
+  fields:
+    eintraege:
+      selector:
+        object:
+    alle:
+      example: news
+      selector:
+        select:
+          options:
+            - news
+            - letztes
+          translation_key: gelesen_alle
+    rueckgaengig:
+      selector:
+        boolean:

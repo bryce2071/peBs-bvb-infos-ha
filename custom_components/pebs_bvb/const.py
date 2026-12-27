@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_bvb"
 NAME = "peBs BVB-Infos"
-VERSION = "1.6.2"
+VERSION = "1.7.0"
 
 SPEICHER_SCHLUESSEL = "pebs_bvb.daten"
 SPEICHER_SOFORT = "pebs_bvb.sofort"  # Token und Adresse der geplanten Aufgabe – getrennt von den Daten
@@ -27,6 +27,7 @@ DIENST_AKTUALISIEREN = "aktualisieren"
 DIENST_EINSTELLUNGEN = "einstellungen"
 DIENST_VIDEO_AUSBLENDEN = "video_ausblenden"
 DIENST_VIDEO_HINZUFUEGEN = "video_hinzufuegen"
+DIENST_GELESEN = "gelesen"
 NUR_ANTWORT = {DIENST_ANWEISUNG, DIENST_OFFENE_RECHERCHE}
 NUR_ADMIN = {DIENST_RECHERCHE_SPEICHERN, DIENST_EINSTELLUNGEN}
 
@@ -92,6 +93,11 @@ NEWS_QUELLEN = [
             "&hl=de&gl=DE&ceid=DE%3Ade"},
 ]
 NEWS_MAX = 120
+
+# Lesestand (ab 1.7.0): Zähler an „News“ und „Letztes Spiel“
+GELESEN_VORLAUF_STUNDEN = 24  # beim allerersten Start zählen nur Meldungen und Spiele der letzten 24 Stunden als neu
+GELESEN_MAX = 2000  # so viele gelesene Einträge werden gemerkt (die ältesten fallen heraus)
+GELESEN_RUECK_MIN = 10  # so lange lässt sich das letzte Abhaken rückgängig machen
 
 # Zeiten (Sekunden)
 TAKT = 60  # alle 60 s prüft der Kern, was fällig ist

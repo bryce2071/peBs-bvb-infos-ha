@@ -1502,3 +1502,47 @@ def sofort_fehlertext(antwort: dict[str, Any]) -> str:
     if st >= 500:
         return f"Claude ist gerade nicht erreichbar (HTTP {st}) – die Recherche kommt beim nächsten Lauf dran."
     return "Start fehlgeschlagen" + (f": {msg}" if msg else "") + " – die Recherche kommt beim nächsten Lauf dran."
+
+
+# ---------------------------------------------------------------- Lesestand (Zähler an „News“ und „Letztes Spiel“)
+
+
+def news_id(n: dict[str, Any], wichtig: bool = False) -> str:
+    """Kennung einer Meldung. „Das Wichtigste“ hat eigene (nach dem Link – die Claude-Aufgabe formuliert Titel neu)."""
+    if wichtig:
+        return f"w:{n.get('link') or _titel_schluessel(str(n.get('titel') or ''))}"
+    return f"n:{_titel_schluessel(str(n.get('titel') or ''))}"
+
+
+def ist_ungelesen(kennung: str, datum: Any, gelesen: dict[str, Any]) -> bool:
+    """Neu ist, was nicht abgehakt und nicht älter als der Beginn des Lesestands ist."""
+    d, seit = zeit(datum), zeit(gelesen.get("seit"))
+    return kennung not in (gelesen.get("ids") or {}) and bool(d) and (seit is None or d >= seit)
+
+
+def spiel_elemente(e: dict[str, Any], gelesen: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
+    """Was zu einem beendeten Spiel da ist: ({Teil: Kennung}, [ungelesene Kennungen]). Videos bekommen ihre Kennung als
+    „gid“; sie hängt am Video, nicht an der Rubrik. Kommen nach reinen Bewertungen die kicker-Noten dazu, sind die
+    Noten wieder neu. Ergebnis, Statistik und Aufstellung sofort nach Abpfiff zählen nicht bei Spielen, die vor dem
+    Beginn des Lesestands lagen."""
+    bericht, live = e.get("bericht") or {}, e.get("live") or {}
+    noten = bericht.get("noten") or []
+    da = {
+        "ergebnis": (e.get("ergebnis") or {}).get("bvb") is not None,
+        "noten": bool(noten),
+        "statistik": bool(live.get("statistik") or bericht.get("statistik")),
+        "aufstellung": bool(live.get("aufstellung")),
+        "bericht": bool(bericht.get("bericht")),
+    }
+    teile = {t: f"s:{e['key']}#{t}" for t, ja in da.items() if ja}
+    if any(n.get("note") is not None for n in noten):
+        teile["noten"] += "+kicker"
+    abgehakt = gelesen.get("ids") or {}
+    offen = [k for t, k in teile.items() if (ist_ungelesen(k, e.get("anpfiff"), gelesen)
+                                             if t in ("ergebnis", "statistik", "aufstellung") else k not in abgehakt)]
+    for v in [e.get("video"), *(e.get("clips") or [])]:
+        if v and v.get("url"):
+            v["gid"] = f"s:{e['key']}#v:{video_schluessel(v['url'])}"
+            if v["gid"] not in abgehakt and v["gid"] not in offen:
+                offen.append(v["gid"])
+    return teile, offen

@@ -537,3 +537,66 @@ async def test_protokoll(hass):
     # Bleibt nach einem Neustart erhalten
     await kern.async_stop()
     assert hass.speicher["pebs_bvb.daten"]["protokoll"][0]["anzahl"] == 2
+
+
+@pytest.mark.asyncio
+async def test_lesestand(hass):
+    kern = await _einrichten(hass)
+    z = lambda s: hass.states.get(f"sensor.pebs_bvb_{s}").state  # noqa: E731
+    a = kern.ansicht
+    assert a["neu"]["news"] == sum(n["ungelesen"] for n in a["news"]) and "gid" not in kern.daten["auto"]["news"][0]
+    # News: alles als neu ansehen, einzeln abhaken, alle, rückgängig
+    kern.daten["gelesen"]["seit"] = "2026-01-01T00:00:00+00:00"
+    kern.daten["gelesen"]["ids"] = {}
+    kern._fertig()
+    assert kern.ansicht["neu"]["news"] == 4 and z("ungelesene_news") == "4"
+    eine = kern.ansicht["news"][0]["gid"]
+    assert (await _dienst(hass, "gelesen", {"eintraege": [eine, "unbekannt"]}))["news"] == 3
+    assert "unbekannt" not in kern.daten["gelesen"]["ids"]
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"news"}, erzwingen=True)
+    assert kern.ansicht["neu"]["news"] == 3  # wieder abgerufen – bleibt gelesen
+    assert (await _dienst(hass, "gelesen", {"alle": "news"}))["news"] == 0
+    assert (await _dienst(hass, "gelesen", {"rueckgaengig": True}))["news"] == 3
+    with pytest.raises(Exception, match="Rückgängig"):
+        await _dienst(hass, "gelesen", {"rueckgaengig": True})
+    with pytest.raises(Exception, match="eintraege"):
+        await _dienst(hass, "gelesen", {})
+    # Letztes Spiel: Videos, Bewertungen, dann kicker-Noten
+    await _dienst(hass, "gelesen", {"alle": "letztes"})
+    assert z("neu_letztes_spiel") == "0"
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {
+        "youtube_kanaele": [{"name": "Borussia Dortmund", "id": "UC" + "b" * 22}]}})
+    _uhr(12, 19, 45)
+    await kern._ausfuehren(ha_attrappe.UHR.utcnow(), nur={"videos"}, erzwingen=True)
+    letztes = kern.ansicht["letztes"]
+    videos = [letztes["video"], *letztes["clips"]]
+    assert all(v["gid"] in letztes["ungelesen"] for v in videos)
+    await _dienst(hass, "gelesen", {"alle": "letztes"})
+    assert kern.ansicht["neu"]["letztes"] == 0
+    spiel = {"anpfiff": "2026-12-12T15:30:00+01:00", "gegner": "FC Augsburg", "wettbewerb": "Bundesliga"}
+    for note, teil in ((None, "#noten"), (2.0, "#noten+kicker")):
+        await _dienst(hass, "recherche_speichern", {"aufgabe": "nachbereitung", "daten": {"spielbericht": {
+            "spiel": spiel, "noten": [{"name": "Guirassy", "note": note, "bewertung": 8.1}]}}})
+        offen = kern.ansicht["letztes"]["ungelesen"]
+        assert len(offen) == 1 and offen[0].endswith(teil), offen
+        assert z("neu_letztes_spiel") == "1"
+        await _dienst(hass, "gelesen", {"eintraege": offen})
+    # selbst eingetragenes Video zählt nicht
+    ha_attrappe.SITZUNG.seiten["youtube.com/oembed"] = (200, json.dumps({"title": "Stimmen", "author_name": "DAZN"}))
+    await _dienst(hass, "video_hinzufuegen", {"url": "https://youtu.be/PCrIbZhBqN8", "art": "interview"})
+    assert kern.ansicht["neu"]["letztes"] == 0
+
+
+@pytest.mark.asyncio
+async def test_lesestand_nach_update(hass):
+    """Altbestand ohne Lesestand: was schon beim Spiel steht, zählt nicht; was danach kommt, schon."""
+    kern = await _einrichten(hass)
+    key = kern.ansicht["letztes"]["key"]
+    kern.daten["clips"][key] = [{"art": "interview", "url": "https://youtu.be/KKKKKKKKKKK", "zeit": "", "herkunft": "youtube"}]
+    kern.daten.pop("gelesen")
+    await kern.store.async_save(kern.daten)
+    await kern.async_laden()
+    assert kern.ansicht["neu"]["letztes"] == 0 and kern.ansicht["letztes"]["clips"]
+    kern._clips_speichern(key, [{"art": "interview", "url": "https://youtu.be/LLLLLLLLLLL", "herkunft": "youtube"}])
+    kern._fertig()
+    assert kern.ansicht["neu"]["letztes"] == 1

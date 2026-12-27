@@ -19,6 +19,8 @@ with injuries, transfers and news. German user interface.*
   Urteil **„Kann ich das Spiel sehen?“** (grün/gelb/rot) mit dem Sender und dem Beginn der Übertragung; darunter, was
   du stattdessen gratis sehen oder hören kannst (Sportschau, Sportstudio, Radio) und das **nächste Spiel, das du live
   sehen kannst**. Alle Sender mit Art (Free-TV, Prime Video, Abo, Zusammenfassung, Radio) und ✓ bei deinen Abos.
+- **Zähler:** orange Zahlen an „News“ und „Letztes Spiel“ für alles, was noch nicht gelesen bzw. gesehen ist – einzeln
+  oder gesammelt abhaken, 10 Minuten lang rückgängig.
 - **Direkter Vergleich:** Bilanz (Siege, Remis, Niederlagen, Tore) und die letzten Duelle über alle Wettbewerbe.
 - **Live:** ab 30 Minuten vor dem Anpfiff jede Minute Stand, Tore, Karten, Wechsel, Statistik und Aufstellung, roter
   LIVE-Streifen auf allen Reitern.
@@ -97,6 +99,7 @@ type: custom:pebs-bvb-karte
 | `pebs_bvb.aktualisieren` | OpenLigaDB, ESPN, News und Videos sofort abrufen (`teil`); mit `claude: true` zusätzlich die Claude-Aufgabe starten, wenn etwas offen ist (braucht den Sofort-Start) |
 | `pebs_bvb.video_ausblenden` | Video nicht mehr zeigen und nie wieder vorschlagen: mit `url` genau dieses (auch Interview oder Pressekonferenz), sonst die Zusammenfassung des Spiels (`key`, leer = letztes); die Suche läuft weiter |
 | `pebs_bvb.video_hinzufuegen` | Frei abrufbares Video (`url`) zu einem Spiel eintragen: `art` zusammenfassung, interview, pk_nach oder pk_vor; `key` leer = letztes Spiel (bei pk_vor das nächste); optional `titel` |
+| `pebs_bvb.gelesen` | Als gelesen abhaken: `eintraege` (Kennungen) oder `alle: news` / `alle: letztes`; `rueckgaengig: true` nimmt das letzte Abhaken 10 Minuten lang zurück |
 | `pebs_bvb.einstellungen` | Abos (`free_tv`, `prime`, `sky`, `dazn`, `magenta`, `rtlplus`) und Anzeige des Zeitplans |
 
 ## Sensoren
@@ -105,6 +108,8 @@ type: custom:pebs-bvb-karte
 - `sensor.pebs_bvb_sehbar` – ja / vielleicht / nein / unbekannt mit den Sendern
 - `sensor.pebs_bvb_tabellenplatz` – Bundesliga-Platz mit Punkten und Toren
 - `sensor.pebs_bvb_letztes_spiel` – Ergebnis mit Gegner, bestem Spieler und Video
+- `sensor.pebs_bvb_ungelesene_news` – ungelesene News, mit den neuesten Titeln
+- `sensor.pebs_bvb_neu_letztes_spiel` – Neues bei den letzten fünf Spielen (Videos, Noten, Bericht …)
 
 ## Hinweise
 

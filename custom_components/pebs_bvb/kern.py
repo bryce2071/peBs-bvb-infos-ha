@@ -35,11 +35,15 @@ from .const import (
     DIENST_AKTUALISIEREN,
     DIENST_ANWEISUNG,
     DIENST_EINSTELLUNGEN,
+    DIENST_GELESEN,
     DIENST_OFFENE_RECHERCHE,
     DIENST_RECHERCHE_SPEICHERN,
     DIENST_VIDEO_AUSBLENDEN,
     DIENST_VIDEO_HINZUFUEGEN,
     ESPN_LIGEN,
+    GELESEN_MAX,
+    GELESEN_RUECK_MIN,
+    GELESEN_VORLAUF_STUNDEN,
     LETZTE_SPIELE,
     LIVE_DAUER_MIN,
     LIVE_VORLAUF_MIN,
@@ -49,8 +53,8 @@ from .const import (
     NEWS_MAX,
     NEWS_QUELLEN,
     PK_VOR_TAGE,
-    ROUTINE_BETA,
     ROUTINEN_SEITE,
+    ROUTINE_BETA,
     SIGNAL_NEU,
     SOFORT_ABSTAND_MIN,
     SOFORT_MAX_STUNDE,
@@ -105,6 +109,8 @@ def _leer() -> dict[str, Any]:
         "clips": {},
         "video_neu": "",  # Zeit der letzten Hinzufügung eines Videos – nur Videos mit genau dieser Zeit sind „NEU“
         "protokoll": [],  # Läufe der Claude-Aufgabe, neuester zuerst (logik.protokoll_*)
+        # Lesestand: {seit, ids: {Kennung: Zeit}, zuletzt: {zeit, ids}} – leer, bis es ihn zum ersten Mal gibt
+        "gelesen": {},
         "lauf_offen": None,  # der Lauf, der gerade arbeitet (bis zur Abschlussmeldung)
     }
 
@@ -144,6 +150,12 @@ class BvbKern:
                            "gesetzt": str(start.get("gesetzt") or "") if token else ""}
         self._nach_update()
         self.aufgabe = await self.hass.async_add_executor_job(AUFGABE.read_text, "utf-8")
+        if not self.daten["gelesen"].get("seit"):  # erster Start mit Lesestand: was schon beim Spiel steht, ist bekannt
+            jetzt = dt_util.utcnow()
+            self.daten["gelesen"] = {"seit": logik.iso(jetzt - timedelta(hours=GELESEN_VORLAUF_STUNDEN)), "ids": {},
+                                     "zuletzt": {}}
+            self._ansicht_bauen()
+            self._abhaken(jetzt, self._ungelesen("letztes"))
         self._ansicht_bauen()
 
     def _nach_update(self) -> None:
@@ -676,6 +688,7 @@ class BvbKern:
             e["clips"] = [mit_neu(c) for c in self._clips_von(e["key"])]
             e["suche_bis"] = logik.nachbereitung_bis(e)
             e["bester"] = logik.bester_spieler(bericht)
+            e["teil_ids"], e["ungelesen"] = logik.spiel_elemente(e, d["gelesen"])
             letzte_spiele.append(e)
         letztes = letzte_spiele[0] if letzte_spiele else None
         bester = letztes["bester"] if letztes else None
@@ -684,6 +697,13 @@ class BvbKern:
             trikot["spieler"] = {**bester, "gegner": letztes.get("gegner"), "anpfiff": letztes.get("anpfiff")}
         kader = r.get("kader")
         tj = r.get("torjaeger") or {}
+        # Lesestand: Kennung und „ungelesen“ nur in der Ansicht, nie in den Daten
+        news = [{**n, "gid": k, "ungelesen": logik.ist_ungelesen(k, n.get("datum"), d["gelesen"])}
+                for n in auto["news"] for k in [logik.news_id(n)]]
+        hl = r.get("news_highlights") or {}
+        wichtig = [{**n, "gid": k, "ungelesen": logik.ist_ungelesen(k, n.get("datum") or hl.get("zeit"), d["gelesen"])}
+                   for n in hl.get("liste") or [] for k in [logik.news_id(n, wichtig=True)]]
+        rueck = logik.zeit((d["gelesen"].get("zuletzt") or {}).get("zeit"))
         self.ansicht = {
             "version": VERSION, "zeit": logik.iso(jetzt), "webseite": BVB_WEBSEITE,
             "einstellungen": {"abos": abos, "abo_namen": ABOS, "claude_plan": d["einstellungen"].get("claude_plan")},
@@ -698,8 +718,11 @@ class BvbKern:
                           "bundesliga_scorer": tj.get("bundesliga_scorer") or [],
                           "scorer_stand": tj.get("zeit"), "scorer_quelle": tj.get("quelle"),
                           "bvb": logik.bvb_listen(kader, auto["torschuetzen"])},
-            "kader": kader, "transfers": r.get("transfers"), "news": auto["news"],
-            "news_highlights": (r.get("news_highlights") or {}).get("liste") or [],
+            "kader": kader, "transfers": r.get("transfers"), "news": news,
+            "news_highlights": wichtig,
+            "neu": {"news": sum(n["ungelesen"] for n in [*news, *wichtig]),
+                    "letztes": sum(len(e["ungelesen"]) for e in letzte_spiele),
+                    "rueck_bis": logik.iso(rueck + timedelta(minutes=GELESEN_RUECK_MIN)) if rueck else ""},
             "trikot": trikot, "youtube_kanaele": self._kanaele(),
             "status": d["status"], "sofort": self._sofort_ansicht(jetzt),
             "recherche": {"stand": d["recherche_stand"], "laeufe": d["laeufe"][:8], "aufgabe_text": self.aufgabe,
@@ -742,7 +765,52 @@ class BvbKern:
             return self._video_ausblenden(jetzt, daten)
         if name == DIENST_VIDEO_HINZUFUEGEN:
             return await self._video_hinzufuegen(jetzt, daten)
+        if name == DIENST_GELESEN:
+            return self._gelesen(jetzt, daten)
         raise ServiceValidationError(f"Unbekannter Dienst {name}")
+
+    def _ungelesen(self, bereich: str) -> list[str]:
+        """Kennungen, die gerade als neu zählen: „news“ oder „letztes“ (die letzten Spiele)."""
+        if bereich == "news":
+            return [n["gid"] for n in [*self.ansicht["news"], *self.ansicht["news_highlights"]] if n["ungelesen"]]
+        return [k for e in self.ansicht["letzte_spiele"] for k in e["ungelesen"]]
+
+    def _abhaken(self, jetzt: datetime, ids: list[str]) -> None:
+        alle = self.daten["gelesen"].setdefault("ids", {})
+        for k in ids:
+            alle[k] = logik.iso(jetzt)
+        if len(alle) > GELESEN_MAX:
+            self.daten["gelesen"]["ids"] = dict(sorted(alle.items(), key=lambda x: x[1])[-GELESEN_MAX:])
+
+    def _gelesen(self, jetzt: datetime, daten: dict[str, Any]) -> dict[str, Any]:
+        """Einträge abhaken (eintraege: Kennungen, oder alle: news|letztes) – oder das letzte Abhaken zurücknehmen."""
+        g = self.daten["gelesen"]
+        if _wahr(daten.get("rueckgaengig")):
+            zuletzt = g.get("zuletzt") or {}
+            z = logik.zeit(zuletzt.get("zeit"))
+            if not z or jetzt - z > timedelta(minutes=GELESEN_RUECK_MIN):
+                raise ServiceValidationError(f"Rückgängig geht nur {GELESEN_RUECK_MIN} Minuten lang.")
+            for k in zuletzt.get("ids") or []:
+                g["ids"].pop(k, None)
+            g["zuletzt"] = {}
+        else:
+            alle, eintraege = daten.get("alle"), daten.get("eintraege")
+            if alle:
+                if alle not in ("news", "letztes"):
+                    raise ServiceValidationError("alle: news oder letztes")
+                ids = self._ungelesen(alle)
+            else:
+                if isinstance(eintraege, str):
+                    eintraege = [eintraege]
+                if not isinstance(eintraege, list) or not eintraege:
+                    raise ServiceValidationError("eintraege: Kennungen der Einträge, oder alle: news | letztes")
+                offen = {*self._ungelesen("news"), *self._ungelesen("letztes")}
+                ids = [k for k in dict.fromkeys(map(str, eintraege)) if k in offen]
+            if ids:
+                self._abhaken(jetzt, ids)
+                g["zuletzt"] = {"zeit": logik.iso(jetzt), "ids": ids}
+        self._fertig()
+        return {"news": self.ansicht["neu"]["news"], "letztes": self.ansicht["neu"]["letztes"]}
 
     def _abgelehnt(self) -> set[str]:
         return {a.get("schluessel") for a in self.daten.get("abgelehnte_videos") or [] if a.get("schluessel")}
@@ -861,6 +929,7 @@ class BvbKern:
         else:
             self._clips_speichern(key, [{**eintrag, "art": art}])
         _LOGGER.info("%s: Video %s als %s zu %s eingetragen", NAME, url, art, key)
+        self._abhaken(jetzt, [f"s:{key}#v:{sch}"])  # selbst eingetragen – nichts Neues für den Nutzer
         self._fertig()
         return {"ok": True, "key": key, "art": art, "titel": eintrag["titel"], "quelle": eintrag["quelle"],
                 "einbettbar": eintrag["einbettbar"]}

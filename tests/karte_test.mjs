@@ -112,6 +112,32 @@ for (const [tab, worte] of Object.entries(erwartet)) {
   assert.ok(!text.includes("[object Object]"), `Reiter ${tab}: Objekt im HTML`);
   karte._render();
 }
+// Zähler: gleiche Zahl am Reiter, an der Quelle und als Summe; Öffnen gilt sofort als gelesen; Abhaken über den Dienst
+{
+  const z = new Karte();
+  z.setConfig({}); z._hass = hass; z._uhr = karte._uhr; z._d = JSON.parse(JSON.stringify(ansicht));
+  for (const n of [...z._d.news, ...z._d.news_highlights]) n.ungelesen = true;
+  for (const s of z._d.letzte_spiele) s.ungelesen = [];
+  z._d.letzte_spiele[0].ungelesen = [z._d.letztes.video.gid, z._d.letztes.teil_ids.noten];
+  const n = z._d.news.length + z._d.news_highlights.length;
+  assert.ok(z._tabsHtml().includes(`title="${n} neu">${n}</span></button>`) && z._tabsHtml().includes('title="2 neu">2</span></button>'), "Zahl an den Reitern");
+  z._tab = "news";
+  assert.ok(html(z._inhalt()).includes(`data-neu="${z._d.news[0].gid}"`) && z._newsLeiste().includes("neue Meldungen"));
+  const vorher = html([["", z._newsListe()]]);
+  z.shadowRoot.contains = () => true;
+  const tipp = (daten) => { const el = new welt.HTMLElement(); el.dataset = daten; z._aufKlick({ composedPath: () => [el] }); };
+  z._laden = async () => {};
+  tipp({ aktion: "lesen", gid: z._d.news[0].gid });
+  assert.equal(z._neuNews(), n - 1);
+  assert.equal(z._newsListe(), vorher, "Liste bleibt beim Abhaken gleich");
+  z._tab = "letztes";
+  const l = html(z._inhalt());
+  assert.ok(l.includes("neu bei den letzten Spielen") && l.includes(`data-neu="${z._d.letztes.teil_ids.noten}"`) && !l.includes("undefined"));
+  tipp({ aktion: "gelesen-alle", bereich: "letztes" });
+  await new Promise((r) => setTimeout(r, 20));
+  const d = aufrufe.filter((m) => m.service === "gelesen").map((m) => JSON.stringify(m.service_data));
+  assert.ok(d.includes(JSON.stringify({ eintraege: [z._d.news[0].gid] })) && d.includes('{"alle":"letztes"}'), "Dienst gelesen");
+}
 // Unterauswahlen
 for (const w of ["bl_scorer", "bvb_tore", "bvb_scorer"]) {
   karte._torjaeger = w;
@@ -232,7 +258,7 @@ assert.ok(t.includes('<div class="clip offen"><div class="video-zeit"><span clas
 nk._d.letztes.clips = nk._d.letztes.clips.map((c) => ({ ...c, hinzugefuegt: "", neu: false }));
 nk._d.letztes.video = { ...nk._d.letztes.video, hinzugefuegt: "", neu: false };
 t = html(nk._inhalt());
-assert.ok(!t.includes('class="video-zeit"') && !t.includes("undefined"), "ohne bekannte Zeit keine Zeile");
+assert.ok(!t.includes('<span>Hinzugefügt ') && !t.includes("undefined"), "ohne bekannte Zeit keine Zeile");
 // Protokoll: zugeklappt, Auf bleibt beim Neuzeichnen, läuft gerade, Läufe ohne Aufgabe, leer
 nk._tab = "einstellungen";
 nk._offen.add("protokoll");

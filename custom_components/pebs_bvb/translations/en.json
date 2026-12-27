@@ -39,6 +39,12 @@
         "pk_nach": "Press conference after the match",
         "pk_vor": "Press conference before the match"
       }
+    },
+    "gelesen_alle": {
+      "options": {
+        "news": "All news",
+        "letztes": "Everything on the last matches"
+      }
     }
   },
   "entity": {
@@ -60,6 +66,12 @@
       },
       "letztes_spiel": {
         "name": "Last match"
+      },
+      "ungelesene_news": {
+        "name": "Unread news"
+      },
+      "neu_letztes_spiel": {
+        "name": "New for the last match"
       }
     }
   },
@@ -157,6 +169,24 @@
         "titel": {
           "name": "Title",
           "description": "Optional – otherwise the YouTube title."
+        }
+      }
+    },
+    "gelesen": {
+      "name": "Mark as read",
+      "description": "Mark news or new items of the last matches as read; the counters go down accordingly.",
+      "fields": {
+        "eintraege": {
+          "name": "Entries",
+          "description": "IDs of the entries (used by the card)."
+        },
+        "alle": {
+          "name": "All",
+          "description": "Everything in this section instead of single entries."
+        },
+        "rueckgaengig": {
+          "name": "Undo",
+          "description": "Undo the last marking (for 10 minutes)."
         }
       }
     }

@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.6.2";
+const VERSION = "1.7.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -2414,6 +2414,7 @@ class PebsBvbKarte extends HTMLElement {
     this._newsFilter = "alle";
     this._newsSuche = "";
     this._newsAnzahl = 30;
+    this._eben = new Set(); // eben Angetipptes gilt sofort als gelesen, bis der Lesestand vom Server da ist
     this._auf = new Set();
     this._offen = new Set(); // aufgeklappte Bereiche mit data-offen (z. B. das Protokoll) bleiben beim Neuzeichnen offen
     this._abos = null;
@@ -2460,6 +2461,8 @@ class PebsBvbKarte extends HTMLElement {
     try {
       this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
       this._fehler = null;
+      const offen = this._offeneIds(true);
+      for (const id of this._eben) if (!offen.has(id)) this._eben.delete(id);
     } catch (err) {
       this._fehler = (err && err.message) || String(err);
     }
@@ -2496,7 +2499,61 @@ class PebsBvbKarte extends HTMLElement {
       this._teile = { __kennung: kennung, kopf: this._teile.kopf, live: this._teile.live, tabs: this._teile.tabs };
     }
     for (const [id, html] of teile) this._setzen(inhalt.querySelector(`[data-teil="${id}"]`), `t:${id}`, html);
+    this._neuZeigen();
     this._bilderPruefen();
+  }
+
+  // ------------------------------------------------------------ Lesestand (gleiche Zahlen an Reiter, Bereich, Eintrag)
+
+  /* Kennungen (gid) von allem, was noch neu ist */
+  _offeneIds(vomServer = false) {
+    const d = this._d || {};
+    const ids = [...(d.news || []), ...(d.news_highlights || [])].filter((n) => n.ungelesen).map((n) => n.gid);
+    for (const s of d.letzte_spiele || []) ids.push(...(s.ungelesen || []));
+    return new Set(vomServer ? ids : ids.filter((id) => !this._eben.has(id)));
+  }
+
+  _neuNews() { const offen = this._offeneIds(); return [...((this._d || {}).news || []), ...((this._d || {}).news_highlights || [])].filter((n) => offen.has(n.gid)).length; }
+
+  _neuSpiel(s) { return ((s && s.ungelesen) || []).filter((id) => !this._eben.has(id)).length; }
+
+  _neuSpiele() { return ((this._d || {}).letzte_spiele || []).reduce((n, s) => n + this._neuSpiel(s), 0); }
+
+  _neuZahl(n, titel = "neu") { return n ? ` <span class="zahl neu" title="${n} ${titel}">${n}</span>` : ""; }
+
+  /* Markierung am Eintrag: steht immer im HTML und wird nur ein- oder ausgeblendet (_neuZeigen) – so bleibt das HTML
+     der Bereiche gleich, und laufende Videos starten beim Abhaken nicht neu */
+  _neuKnopf(gid, text = "Gesehen") {
+    return gid ? `<button type="button" class="neu-knopf" data-neu="${esc(gid)}" data-aktion="gelesen" title="Neu – antippen, dann zählt es nicht mehr mit"><span class="neu-punkt"></span>Neu<ha-icon icon="mdi:check"></ha-icon>${text}</button>` : "";
+  }
+
+  _neuZeigen() {
+    const offen = this._offeneIds();
+    this.shadowRoot.querySelectorAll("[data-neu]").forEach((el) => el.classList.toggle("da", offen.has(el.dataset.neu)));
+  }
+
+  _rueckKnopf() {
+    const bis = Date.parse(((this._d || {}).neu || {}).rueck_bis || "");
+    return !isNaN(bis) && Date.now() < bis ? `<button type="button" class="knopf flach klein" data-aktion="gelesen-rueck" title="Das letzte Abhaken zurücknehmen (10 Minuten lang)"><ha-icon icon="mdi:undo"></ha-icon><span>Rückgängig</span></button>` : "";
+  }
+
+  _neuLeiste(n, bereich, text, knopf) {
+    const rueck = this._rueckKnopf();
+    if (!n && !rueck) return "";
+    return `<div class="neu-leiste">${n ? `<span>${this._neuZahl(n)} ${text}</span><button type="button" class="knopf flach klein" data-aktion="gelesen-alle" data-bereich="${bereich}"><ha-icon icon="mdi:check-all"></ha-icon><span>${knopf}</span></button>` : ""}${rueck}</div>`;
+  }
+
+  async _gelesen(daten) {
+    await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "gelesen", service_data: daten, return_response: true });
+    await this._laden();
+    return true;
+  }
+
+  /* Beim Öffnen oder Abspielen: gilt sofort als gelesen, gespeichert wird im Hintergrund */
+  _ebenGelesen(gid) {
+    if (!gid || !this._offeneIds().has(gid)) return;
+    this._eben.add(gid);
+    this._gelesen({ eintraege: [gid] }).catch(() => { this._eben.delete(gid); this._render(); });
   }
 
   /* Bereich nur neu setzen, wenn sich sein HTML geändert hat und niemand gerade darin tippt (Videos laufen weiter) */
@@ -2593,7 +2650,8 @@ class PebsBvbKarte extends HTMLElement {
     const d = this._d || {};
     const verletzt = ((d.kader || {}).spieler || []).filter((p) => ["verletzt", "angeschlagen", "gesperrt", "krank", "fraglich", "aufbau"].includes(p.status)).length;
     const zahlen = { kader: verletzt };
-    return TABS.map(([id, text, icon]) => `<button type="button" class="tab${this._tab === id ? " an" : ""}" data-aktion="tab" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon>${text}${zahlen[id] ? ` <span class="zahl warn" title="verletzt, angeschlagen oder gesperrt">${zahlen[id]}</span>` : ""}</button>`).join("");
+    const neu = { letztes: this._neuSpiele(), news: this._neuNews() };
+    return TABS.map(([id, text, icon]) => `<button type="button" class="tab${this._tab === id ? " an" : ""}" data-aktion="tab" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon>${text}${zahlen[id] ? ` <span class="zahl warn" title="verletzt, angeschlagen oder gesperrt">${zahlen[id]}</span>` : ""}${this._neuZahl(neu[id])}</button>`).join("");
   }
 
   _inhalt() {
@@ -2789,7 +2847,7 @@ class PebsBvbKarte extends HTMLElement {
       const erg = s.ergebnis && s.ergebnis.bvb !== null && s.ergebnis.bvb !== undefined ? s.ergebnis : null;
       const ausgang = erg ? (erg.bvb > erg.gegner ? "S" : erg.bvb < erg.gegner ? "N" : "U") : "";
       const stand = erg ? ` <span class="erg-${ausgang}">${s.heimspiel ? erg.bvb : erg.gegner}:${s.heimspiel ? erg.gegner : erg.bvb}</span>` : "";
-      return `<button type="button" class="chip${aktiv && s.key === aktiv.key ? " aktiv" : ""}" data-aktion="spiel-waehlen" data-key="${esc(s.key)}" title="${esc(`${s.heimspiel ? "BVB – " + s.gegner : s.gegner + " – BVB"}, ${s.wettbewerb || ""}`)}">${esc(this._uhr.kurz(s.anpfiff))} ${esc(kurzName(s.gegner))}${stand}</button>`;
+      return `<button type="button" class="chip${aktiv && s.key === aktiv.key ? " aktiv" : ""}" data-aktion="spiel-waehlen" data-key="${esc(s.key)}" title="${esc(`${s.heimspiel ? "BVB – " + s.gegner : s.gegner + " – BVB"}, ${s.wettbewerb || ""}`)}">${esc(this._uhr.kurz(s.anpfiff))} ${esc(kurzName(s.gegner))}${stand}${this._neuZahl(this._neuSpiel(s))}</button>`;
     }).join("")}</div>`;
   }
 
@@ -2802,15 +2860,16 @@ class PebsBvbKarte extends HTMLElement {
         : ((l.live || {}).ereignisse || []).filter((e) => ["tor", "eigentor"].includes(e.art)).map((e) => ({ minute: e.minute, name: (e.spieler || [])[0] || "", team: e.team, zusatz: e.elfmeter ? "Elfmeter" : e.art === "eigentor" ? "Eigentor" : "" })));
     const toreHtml = tore.length ? `<div class="tore">${tore.map((t) => `<div class="tor ${t.team === "bvb" ? "bvb" : "fremd"}"><ha-icon icon="mdi:soccer"></ha-icon><span class="min">${esc(String(t.minute ?? "").replace(/'?$/, "'"))}</span><span>${esc(t.name)}${t.zusatz ? ` <small>(${esc(t.zusatz)})</small>` : ""}</span></div>`).join("")}</div>` : "";
     const halb = (l.ergebnis || {}).halbzeit || b.halbzeit;
-    const kopf = `<div class="karte-spiel"><div class="wettbewerb"><ha-icon icon="mdi:trophy-outline"></ha-icon>${esc(l.wettbewerb)}${l.runde ? ` · ${esc(l.runde)}` : ""} · ${esc(this._uhr.lang(l.anpfiff))}</div>${this._paarung(l, true)}${halb ? `<div class="halbzeit">Halbzeit ${esc(halb)}</div>` : ""}${this._ort(l)}${toreHtml}</div>`;
-    const teile = [["wahl", this._spielChips(l)], ["kopf", kopf], ["video", this._video(l)],
+    const ids = l.teil_ids || {};
+    const kopf = `<div class="karte-spiel"><div class="wettbewerb"><ha-icon icon="mdi:trophy-outline"></ha-icon>${esc(l.wettbewerb)}${l.runde ? ` · ${esc(l.runde)}` : ""} · ${esc(this._uhr.lang(l.anpfiff))}${this._neuKnopf(ids.ergebnis)}</div>${this._paarung(l, true)}${halb ? `<div class="halbzeit">Halbzeit ${esc(halb)}</div>` : ""}${this._ort(l)}${toreHtml}</div>`;
+    const teile = [["neu-leiste", this._neuLeiste(this._neuSpiele(), "letztes", "neu bei den letzten Spielen", "Alle gesehen")], ["wahl", this._spielChips(l)], ["kopf", kopf], ["video", this._video(l)],
       ...this._clipTeile(l, ["interview", "pk_nach", "pk_vor"]), ["video-neu", this._videoNeu(l, "letztes")]];
     if (l.bester) teile.push(["bester", `<div class="hinweis-box gut"><ha-icon icon="mdi:star-circle"></ha-icon><div><b>Bester BVB-Spieler: ${l.bester.nr !== null && l.bester.nr !== undefined ? `#${esc(l.bester.nr)} ` : ""}${esc(l.bester.name)}</b>${l.bester.grund ? `<br><small>${esc(l.bester.grund)}</small>` : ""}</div></div>`]);
     teile.push(["noten", this._noten(b, l)]);
     const stat = ((l.live || {}).statistik || []).length ? l.live.statistik : b.statistik || [];
-    if (stat.length) teile.push(["statistik", `<h4><ha-icon icon="mdi:chart-bar"></ha-icon>Statistik</h4>${this._statistik(stat, l)}${this._stand(null, (l.live || {}).statistik?.length ? "ESPN" : "Claude-Recherche")}`]);
-    if ((l.live || {}).aufstellung?.length) teile.push(["aufstellung", `<h4><ha-icon icon="mdi:account-group"></ha-icon>Aufstellung</h4>${this._aufstellung(l.live.aufstellung)}`]);
-    if (b.bericht) teile.push(["bericht", `<h4><ha-icon icon="mdi:text-box-outline"></ha-icon>Spielbericht</h4><p class="text">${esc(b.bericht)}</p>${(b.quellen || []).length ? `<div class="stand">Quellen: ${esc(b.quellen.join(" · "))}</div>` : ""}`]);
+    if (stat.length) teile.push(["statistik", `<h4><ha-icon icon="mdi:chart-bar"></ha-icon>Statistik${this._neuKnopf(ids.statistik)}</h4>${this._statistik(stat, l)}${this._stand(null, (l.live || {}).statistik?.length ? "ESPN" : "Claude-Recherche")}`]);
+    if ((l.live || {}).aufstellung?.length) teile.push(["aufstellung", `<h4><ha-icon icon="mdi:account-group"></ha-icon>Aufstellung${this._neuKnopf(ids.aufstellung)}</h4>${this._aufstellung(l.live.aufstellung)}`]);
+    if (b.bericht) teile.push(["bericht", `<h4><ha-icon icon="mdi:text-box-outline"></ha-icon>Spielbericht${this._neuKnopf(ids.bericht)}</h4><p class="text">${esc(b.bericht)}</p>${(b.quellen || []).length ? `<div class="stand">Quellen: ${esc(b.quellen.join(" · "))}</div>` : ""}`]);
     const erg = l.ergebnis || {};
     teile.push(["weiter", PebsWeitergeben.knoepfe(this, { id: `bvb-letztes-${l.key}`, titel: `${l.heim} – ${l.gast} ${erg.bvb !== undefined ? (l.heimspiel ? `${erg.bvb}:${erg.gegner}` : `${erg.gegner}:${erg.bvb}`) : ""}`.trim(), text: PebsWeitergeben.text(`${l.wettbewerb}, ${this._uhr.lang(l.anpfiff)}`, tore.map((t) => `${t.minute}' ${t.name}`).join(", "), l.bester ? `Bester Spieler: ${l.bester.name}` : "", b.bericht || "", l.video?.url ? `Video: ${l.video.url}` : ""), quelle: HERKUNFT, fragen: true })]);
     teile.push(["erkl", this._erklLetztes()]);
@@ -2852,9 +2911,9 @@ class PebsBvbKarte extends HTMLElement {
       return `${oben}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${titel}`;
     }
     if (id) {
-      return `${oben}<a class="video vorschau" href="${esc(v.url)}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" loading="lazy" data-ersatz=".vorschau"><span class="vorschau-text"><ha-icon icon="mdi:youtube"></ha-icon>Auf YouTube ansehen – der Kanal erlaubt kein Abspielen in der Karte</span></a>${titel}`;
+      return `${oben}<a class="video vorschau" data-aktion="lesen" data-gid="${esc(v.gid || "")}" href="${esc(v.url)}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" loading="lazy" data-ersatz=".vorschau"><span class="vorschau-text"><ha-icon icon="mdi:youtube"></ha-icon>Auf YouTube ansehen – der Kanal erlaubt kein Abspielen in der Karte</span></a>${titel}`;
     }
-    return `${oben}<a class="video-link" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
+    return `${oben}<a class="video-link" data-aktion="lesen" data-gid="${esc(v.gid || "")}" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
   }
 
   _ausblendenKnopf(key, url) {
@@ -2868,8 +2927,8 @@ class PebsBvbKarte extends HTMLElement {
     const bis = v.neu_bis ? Date.parse(v.neu_bis) : NaN;
     const neu = !!v.neu && (isNaN(bis) || Date.now() < bis);
     const wann = v.hinzugefuegt ? this._uhr.datumZeit(v.hinzugefuegt) : "";
-    if (!neu && !wann) return "";
-    return `<div class="video-zeit">${neu ? `<span class="neu-marke" title="Zuletzt hinzugefügtes Video">NEU</span>` : ""}${wann ? `<ha-icon icon="mdi:calendar-plus"></ha-icon><span>Hinzugefügt ${esc(wann)} Uhr</span>` : ""}</div>`;
+    if (!neu && !wann && !v.gid) return "";
+    return `<div class="video-zeit">${neu ? `<span class="neu-marke" title="Zuletzt hinzugefügtes Video">NEU</span>` : ""}${wann ? `<ha-icon icon="mdi:calendar-plus"></ha-icon><span>Hinzugefügt ${esc(wann)} Uhr</span>` : ""}${this._neuKnopf(v.gid)}</div>`;
   }
 
   /* Weitere Videos eines Spiels: je Rubrik ein eigener Bereich, damit ein laufendes Video weiterläuft */
@@ -2893,9 +2952,9 @@ class PebsBvbKarte extends HTMLElement {
       : `<span class="clip-bild ohne"><ha-icon icon="mdi:open-in-new"></ha-icon></span>`;
     const text = `<span class="clip-text"><b>${titel}</b>${unter ? `<small>${unter}</small>` : ""}${nurYoutube ? `<small class="clip-hinweis">läuft nur auf YouTube</small>` : !id ? `<small class="clip-hinweis">öffnet die Videoseite</small>` : ""}</span>`;
     const haupt = id && !nurYoutube
-      ? `<button type="button" class="clip-zeile" data-aktion="video-abspielen" data-sch="${esc(sch)}" title="Hier abspielen">${bild}${text}</button>`
-      : `<a class="clip-zeile" href="${esc(c.url)}" target="_blank" rel="noopener" title="Öffnen bei ${esc(c.quelle || "der Quelle")}">${bild}${text}</a>`;
-    return `<div class="clip">${this._videoZeit(c)}${haupt}<div class="clip-links"><small>${id && !nurYoutube ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">auf YouTube ↗</a> · ` : ""}${this._ausblendenKnopf(key, c.url)}</small></div></div>`;
+      ? `<button type="button" class="clip-zeile" data-aktion="video-abspielen" data-sch="${esc(sch)}" data-gid="${esc(c.gid || "")}" title="Hier abspielen">${bild}${text}</button>`
+      : `<a class="clip-zeile" data-aktion="lesen" data-gid="${esc(c.gid || "")}" href="${esc(c.url)}" target="_blank" rel="noopener" title="Öffnen bei ${esc(c.quelle || "der Quelle")}">${bild}${text}</a>`;
+    return `<div class="clip">${this._videoZeit(c)}${haupt}<div class="clip-links"><small>${id && !nurYoutube ? `<a data-aktion="lesen" data-gid="${esc(c.gid || "")}" href="${esc(c.url)}" target="_blank" rel="noopener">auf YouTube ↗</a> · ` : ""}${this._ausblendenKnopf(key, c.url)}</small></div></div>`;
   }
 
   /* Video von Hand eintragen: Link und Rubrik (beim nächsten Spiel nur die Pressekonferenz vor dem Spiel) */
@@ -2928,7 +2987,7 @@ class PebsBvbKarte extends HTMLElement {
     const notenKlasse = (n) => (n === null || n === undefined ? "" : n <= 2 ? "gut" : n <= 3.5 ? "mittel" : "schlecht");
     const bewKlasse = (n) => (n === null || n === undefined ? "" : n >= 7.5 ? "gut" : n >= 6.5 ? "mittel" : "schlecht");
     const zeilen = noten.map((n) => `<tr><td class="nr">${esc(zahl(n.nr)).replace("–", "")}</td><td>${esc(n.name)}${n.text ? `<br><small>${esc(n.text)}</small>` : ""}</td><td class="wert"><span class="note ${notenKlasse(n.note)}">${n.note !== null && n.note !== undefined ? komma(n.note) : "–"}</span></td><td class="wert"><span class="note ${bewKlasse(n.bewertung)}">${n.bewertung !== null && n.bewertung !== undefined ? komma(n.bewertung) : "–"}</span></td><td class="wert">${zahl(n.minuten)}</td><td class="wert">${n.tore || ""}</td><td class="wert">${n.vorlagen || ""}</td></tr>`).join("");
-    return `<h4><ha-icon icon="mdi:star-half-full"></ha-icon>Noten und Bewertungen</h4><div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Nr</th><th>Spieler</th><th title="kicker-Note 1–6">Note</th><th title="Bewertung 0–10">Bew.</th><th>Min</th><th>T</th><th>V</th></tr></thead><tbody>${zeilen}</tbody></table></div>${this._stand(b.stand, b.noten_quelle)}`;
+    return `<h4><ha-icon icon="mdi:star-half-full"></ha-icon>Noten und Bewertungen${this._neuKnopf((l.teil_ids || {}).noten)}</h4><div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Nr</th><th>Spieler</th><th title="kicker-Note 1–6">Note</th><th title="Bewertung 0–10">Bew.</th><th>Min</th><th>T</th><th>V</th></tr></thead><tbody>${zeilen}</tbody></table></div>${this._stand(b.stand, b.noten_quelle)}`;
   }
 
   _erklLetztes() {
@@ -2940,6 +2999,8 @@ class PebsBvbKarte extends HTMLElement {
       <p><b>Abspielen:</b> Die Zusammenfassung läuft direkt in der Karte. Bei Interviews und Pressekonferenzen aufs Vorschaubild tippen – dann läuft das Video hier (immer nur eines). Steht dort „läuft nur auf YouTube“, hat der Kanal das Einbetten gesperrt (z. B. Sky Sport); ein Tipp öffnet es dann bei YouTube. Ob ein Video eingebettet werden darf, fragt die Integration selbst bei YouTube ab; Videos, die es nicht mehr gibt, verschwinden.</p>
       <p><b>Video hinzufügen:</b> Link einfügen (z. B. aus „Teilen“ in der YouTube-App), Rubrik wählen, „Hinzufügen“. Titel und Kanal holt die Integration von YouTube – sperrt ein Kanal das Einbetten, nennt YouTube keinen Titel; dann den Titel selbst eintragen. Von dir eingetragene Videos stehen in ihrer Rubrik oben; ein Link, der schon in einer anderen Rubrik steht, wandert in die neue.</p>
       <p><b>Hinzugefügt und NEU (neu in 1.5):</b> Über jedem Video stehen Datum und Uhrzeit, wann es hier dazukam – das bleibt immer stehen. Das zuletzt hinzugefügte Video trägt außerdem ein gelbes <b>NEU</b>, höchstens 7 Tage lang. Kommt ein weiteres Video dazu (bei welchem Spiel auch immer), verschwindet das NEU bei allen anderen, und nur das neue trägt es; kommen mehrere im selben Moment dazu, tragen alle das NEU. Wird ein Video nur in eine andere Rubrik verschoben, bleibt seine Zeit. Bei manchen Zusammenfassungen aus der Zeit vor Version 1.5 ist die Zeit nicht bekannt – dort steht nichts.</p>
+      <p><b>Zähler für Neues (neu in 1.7):</b> Die orange Zahl am Reiter „Letztes Spiel“ zählt alles, was bei den letzten fünf Spielen dazukam und was du noch nicht abgehakt hast: Ergebnis, jedes Video, Noten, Statistik, Aufstellung und Spielbericht. Kommen zu den Bewertungen später die kicker-Noten dazu, zählen die Noten noch einmal. Oben an den Spielen steht, bei welchem etwas neu ist, und am Eintrag selbst steht „Neu ✓ Gesehen“. Dieselbe Zahl zählt links im Menü bei „BVB“ mit (abschaltbar im schmalen Balken über der Karte).</p>
+      <p><b>Abhaken:</b> „Neu ✓ Gesehen“ am Eintrag antippen oder oben „Alle gesehen“. Startest du ein Video übers Vorschaubild oder öffnest es als Link, ist es von selbst abgehakt; bei der großen Zusammenfassung bitte antippen. „Rückgängig“ nimmt das letzte Abhaken 10 Minuten lang zurück. Videos, die du selbst einträgst, zählen nicht. Das gelbe <b>NEU</b> ist etwas anderes: Es zeigt nur, welches Video zuletzt dazukam, auch wenn du es schon gesehen hast.</p>
       <p><b>Ausblenden:</b> Passt ein Video nicht (z. B. doch nur mit Abo), darunter auf „Ausblenden“ tippen. Es wird nie wieder vorgeschlagen, und die Suche läuft weiter, solange das Spiel nachbereitet wird.</p>
       <p><b>Frühere Spiele:</b> Die Knöpfe ganz oben (Datum, Gegner, Ergebnis) zeigen die letzten fünf Spiele mit Noten, Bericht und Videos. Gesucht wird nur für das letzte Spiel – bei früheren kannst du Videos weiterhin selbst hinzufügen.</p>
       <p><b>Wie lange gesucht wird:</b> bis 3 Tage nach dem Spiel oder bis alles da ist. Die Integration schaut alle 10 Minuten in die offiziellen YouTube-Kanäle (Zusammenfassung, Interviews, Pressekonferenzen); die Claude-Aufgabe sucht bei jedem Lauf (laut Zeitplan in den Einstellungen) Video, Noten, besten Spieler und Spielbericht – zusätzlich auf zdf.de, sportschau.de und bundesliga.com. Gibt es zuerst nur Bewertungen, sucht sie noch einen Tag lang nach den kicker-Noten.</p>
@@ -3110,25 +3171,40 @@ class PebsBvbKarte extends HTMLElement {
 
   // ------------------------------------------------------------ News
 
+  /* News zur Auswahl (Quelle und Suche) */
+  _newsWahl(filter = this._newsFilter, suche = this._newsSuche) {
+    const q = norm(suche.trim());
+    return ((this._d || {}).news || []).filter((n) => (filter === "alle" || (filter === "bvb" ? n.offiziell : n.feed === filter)) && (!q || norm(`${n.titel} ${n.quelle} ${n.text}`).includes(q)));
+  }
+
+  _newsLeiste() {
+    const offen = this._offeneIds();
+    const ganz = this._newsFilter === "alle" && !this._newsSuche.trim();
+    return this._neuLeiste(this._newsWahl().filter((n) => offen.has(n.gid)).length, "liste", ganz ? "neue Meldungen" : "neu in dieser Auswahl", "Alle gelesen");
+  }
+
   _tabNews() {
+    const offen = this._offeneIds();
+    const neuIn = (liste) => liste.filter((n) => offen.has(n.gid)).length;
     const werkzeug = `<div class="werkzeug"><div class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input type="search" data-feld="news-suche" placeholder="News durchsuchen" value="${esc(this._newsSuche)}"></div>
-      <div class="pchips">${[["alle", "Alle"], ["bvb", "BVB offiziell"], ["kicker", "kicker"], ["medien", "Medien"]].map(([id, t]) => `<button type="button" class="pchip${this._newsFilter === id ? " an" : ""}" data-aktion="news-filter" data-wert="${id}">${t}</button>`).join("")}</div></div>`;
+      <div class="pchips">${[["alle", "Alle"], ["bvb", "BVB offiziell"], ["kicker", "kicker"], ["medien", "Medien"]].map(([id, t]) => `<button type="button" class="pchip${this._newsFilter === id ? " an" : ""}" data-aktion="news-filter" data-wert="${id}">${t}${this._neuZahl(neuIn(this._newsWahl(id, "")))}</button>`).join("")}</div></div>`;
     const hl = this._d.news_highlights || [];
-    const highlights = hl.length ? `<h4><ha-icon icon="mdi:star-outline"></ha-icon>Das Wichtigste</h4><div class="liste">${hl.map((n) => `<div class="news wichtig"><a href="${esc(linkOk(n.link) ? n.link : "#")}" target="_blank" rel="noopener"><b>${esc(n.titel)}</b></a>${n.text ? `<div class="text">${esc(n.text)}</div>` : ""}<small>${esc(n.quelle || "")}${n.datum ? ` · ${esc(this._uhr.vor(n.datum))}` : ""}</small></div>`).join("")}</div>` : "";
-    return [["wichtig", highlights], ["werkzeug", werkzeug], ["liste", this._newsListe()], ["erkl", this._erklNews()]];
+    const highlights = hl.length ? `<h4><ha-icon icon="mdi:star-outline"></ha-icon>Das Wichtigste${this._neuZahl(neuIn(hl))}${neuIn(hl) > 1 ? `<button type="button" class="knopf flach klein rechts" data-aktion="gelesen-alle" data-bereich="wichtig"><ha-icon icon="mdi:check-all"></ha-icon><span>Alle gelesen</span></button>` : ""}</h4><div class="liste">${hl.map((n) => `<div class="news wichtig" data-neu="${esc(n.gid || "")}"><a data-aktion="lesen" data-gid="${esc(n.gid || "")}" href="${esc(linkOk(n.link) ? n.link : "#")}" target="_blank" rel="noopener"><b>${esc(n.titel)}</b></a>${n.text ? `<div class="text">${esc(n.text)}</div>` : ""}<small>${esc(n.quelle || "")}${n.datum ? ` · ${esc(this._uhr.vor(n.datum))}` : ""}</small>${this._neuKnopf(n.gid, "Gelesen")}</div>`).join("")}</div>` : "";
+    return [["wichtig", highlights], ["werkzeug", werkzeug], ["neu-leiste", this._newsLeiste()], ["liste", this._newsListe()], ["erkl", this._erklNews()]];
   }
 
   _newsListe() {
-    const q = norm(this._newsSuche.trim());
-    const alle = (this._d.news || []).filter((n) => (this._newsFilter === "alle" || (this._newsFilter === "bvb" ? n.offiziell : n.feed === this._newsFilter)) && (!q || norm(`${n.titel} ${n.quelle} ${n.text}`).includes(q)));
+    const alle = this._newsWahl();
     if (!alle.length) return this._leer("mdi:newspaper-remove", "Keine News für diese Auswahl.");
-    const liste = alle.slice(0, this._newsAnzahl).map((n) => `<div class="news${n.offiziell ? " offiziell" : ""}">${n.offiziell ? '<span class="chip gut">BVB</span> ' : ""}<a href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.titel)}</a><br><small>${esc(n.quelle || "")}${n.datum ? ` · ${esc(this._uhr.vor(n.datum))}` : ""}</small></div>`).join("");
+    const liste = alle.slice(0, this._newsAnzahl).map((n) => `<div class="news${n.offiziell ? " offiziell" : ""}" data-neu="${esc(n.gid || "")}">${n.offiziell ? '<span class="chip gut">BVB</span> ' : ""}<a data-aktion="lesen" data-gid="${esc(n.gid || "")}" href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.titel)}</a><br><small>${esc(n.quelle || "")}${n.datum ? ` · ${esc(this._uhr.vor(n.datum))}` : ""}</small>${this._neuKnopf(n.gid, "Gelesen")}</div>`).join("");
     const mehr = alle.length > this._newsAnzahl ? `<button type="button" class="knopf flach klein" data-aktion="news-mehr" data-pebs-weiter>${alle.length - this._newsAnzahl} weitere zeigen</button>` : "";
     return `<div class="news-liste">${liste}</div>${mehr}${this._stand(this._d.status?.news?.ok, "Google News, kicker")}`;
   }
 
   _erklNews() {
-    return this._erkl("So funktionieren die News", `<p>Alle 30 Minuten holt die Integration die neuesten Meldungen: was der <b>BVB selbst</b> auf bvb.de veröffentlicht (grün markiert), den Team-Feed von <b>kicker</b> und alles, was <b>Medien</b> zum BVB berichten (Google News). Doppelte Meldungen erscheinen nur einmal. Oben stehen die wichtigsten Nachrichten der letzten zwei Tage, kurz zusammengefasst von der Claude-Aufgabe. Ein Tipp auf die Überschrift öffnet den Artikel.</p>`);
+    return this._erkl("So funktionieren die News", `<p>Alle 30 Minuten holt die Integration die neuesten Meldungen: was der <b>BVB selbst</b> auf bvb.de veröffentlicht (grün markiert), den Team-Feed von <b>kicker</b> und alles, was <b>Medien</b> zum BVB berichten (Google News). Doppelte Meldungen erscheinen nur einmal. Oben stehen die wichtigsten Nachrichten der letzten zwei Tage, kurz zusammengefasst von der Claude-Aufgabe. Ein Tipp auf die Überschrift öffnet den Artikel.</p>
+      <p><b>Zähler für neue Meldungen (neu in 1.7):</b> Die orange Zahl am Reiter „News“ zählt, was du noch nicht gelesen hast – „Das Wichtigste“ und die Liste zusammen. Dieselbe Zahl zählt links im Menü bei „BVB“ mit (abschaltbar im schmalen Balken über der Karte). An den Knöpfen „BVB offiziell“, „kicker“ und „Medien“ steht, wie viel davon dort neu ist.</p>
+      <p><b>Als gelesen gilt</b> eine Meldung, wenn du sie öffnest oder daneben auf „Neu ✓ Gelesen“ tippst. „Alle gelesen“ hakt alles ab, was die Liste gerade zeigt (also auch nur eine Quelle oder Suche). „Rückgängig“ nimmt das letzte Abhaken 10 Minuten lang zurück. Der Lesestand gilt für alle, die das Dashboard nutzen. Beim ersten Start zählen nur die Meldungen der letzten 24 Stunden.</p>`);
   }
 
   // ------------------------------------------------------------ Einstellungen
@@ -3250,7 +3326,16 @@ class PebsBvbKarte extends HTMLElement {
       return;
     }
     if (a === "spiel-waehlen") { this._spielWahl = el.dataset.key; this._spielt = ""; this._render(); return; }
-    if (a === "video-abspielen") { this._spielt = el.dataset.sch || ""; this._render(); return; }
+    if (a === "lesen") { this._ebenGelesen(el.dataset.gid); setTimeout(() => this._render(), 0); return; } // der Link öffnet sich von selbst
+    if (a === "gelesen") { this._sp.speichern(el, () => this._gelesen({ eintraege: [el.dataset.neu] })); return; }
+    if (a === "gelesen-alle") {
+      const offen = this._offeneIds();
+      const liste = el.dataset.bereich === "wichtig" ? this._d.news_highlights || [] : this._newsWahl();
+      this._sp.speichern(el, () => this._gelesen(el.dataset.bereich === "letztes" ? { alle: "letztes" } : { eintraege: liste.map((n) => n.gid).filter((id) => offen.has(id)) }));
+      return;
+    }
+    if (a === "gelesen-rueck") { this._sp.speichern(el, async () => { this._eben.clear(); return this._gelesen({ rueckgaengig: true }); }); return; }
+    if (a === "video-abspielen") { this._ebenGelesen(el.dataset.gid); this._spielt = el.dataset.sch || ""; this._render(); return; }
     if (a === "video-neu") {
       const ort = el.dataset.ort;
       this._videoEingabe = { ...(this._videoEingabe || {}), [ort]: { url: "" } };
@@ -3372,7 +3457,7 @@ class PebsBvbKarte extends HTMLElement {
       return;
     }
     if (feld === "kader-suche") { this._kaderSuche = el.value; this._teilNeu("liste", this._kaderListe()); }
-    if (feld === "news-suche") { this._newsSuche = el.value; this._newsAnzahl = 30; this._teilNeu("liste", this._newsListe()); }
+    if (feld === "news-suche") { this._newsSuche = el.value; this._newsAnzahl = 30; this._teilNeu("neu-leiste", this._newsLeiste()); this._teilNeu("liste", this._newsListe()); this._neuZeigen(); }
     if (feld === "kader-sort" && e.type === "change") { this._kaderSort = el.value; this._teilNeu("liste", this._kaderListe()); }
   }
 
@@ -3554,6 +3639,12 @@ class PebsBvbKarte extends HTMLElement {
       .tr-daten { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 2px; font-size: 13px; } .tr-daten span { display: flex; flex-direction: column; } .tr-daten small { font-size: 10px; }
       .news { font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--rand); } .news a { color: var(--ink); font-weight: 500; } .news.offiziell a { color: var(--ink); }
       .news.wichtig { border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; }
+      .zahl.neu, .chips .chip.aktiv .zahl.neu { background: var(--accent-color, #ff9800); color: var(--text-accent-color, #fff); }
+      .pchip .zahl.neu, .chips .chip .zahl.neu, h4 .zahl.neu, .neu-leiste .zahl.neu { background: var(--accent-color, #ff9800) !important; color: var(--text-accent-color, #fff) !important; }
+      .neu-knopf { display: none; align-items: center; gap: 4px; border: 1px solid var(--accent-color, #ff9800); background: color-mix(in srgb, var(--accent-color, #ff9800) 12%, transparent); color: var(--ink); border-radius: 14px; padding: 3px 10px; margin: 2px 0 2px auto; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; } .neu-knopf.da { display: inline-flex; } .neu-knopf ha-icon { --mdc-icon-size: 15px; color: inherit; }
+      .neu-punkt { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-color, #ff9800); }
+      .news .neu-knopf.da { display: flex; width: fit-content; margin: 4px 0 0; } .news.da { border-left: 3px solid var(--accent-color, #ff9800); padding-left: 9px; } .news.da a { font-weight: 700; }
+      .neu-leiste { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; margin: 4px 0 8px; } h4 .rechts { margin-left: auto; }
       .news-liste { display: flex; flex-direction: column; }
       details.erkl { margin: 14px 0 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
       details.erkl summary { cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); list-style: none; } details.erkl summary::-webkit-details-marker { display: none; }
