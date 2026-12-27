@@ -108,7 +108,7 @@ type: custom:pebs-bvb-karte
 - `sensor.pebs_bvb_sehbar` – ja / vielleicht / nein / unbekannt mit den Sendern
 - `sensor.pebs_bvb_tabellenplatz` – Bundesliga-Platz mit Punkten und Toren
 - `sensor.pebs_bvb_letztes_spiel` – Ergebnis mit Gegner, bestem Spieler und Video
-- `sensor.pebs_bvb_ungelesene_news` – ungelesene News, mit den neuesten Titeln
+- `sensor.pebs_bvb_ungelesene_news` – ungelesene News, mit den neuesten Titeln; `sofort_fehler` nennt den Grund, wenn die Claude-Aufgabe nicht starten konnte
 - `sensor.pebs_bvb_neu_letztes_spiel` – Neues bei den letzten fünf Spielen (Videos, Noten, Bericht …)
 
 ## Hinweise

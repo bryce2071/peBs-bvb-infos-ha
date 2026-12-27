@@ -78,3 +78,10 @@
   „heute“ oder „vor 5 Min.“. `zeit` ist der letzte gelungene Abruf der Integration; lädt der Knopf nur die Ansicht neu,
   der Zeitpunkt dieses Ladens. Nach dem Aktualisieren muss dort die neue Zeit stehen.
 - `pebsStand` steht direkt hinter `PebsAktualisieren` und ist in allen peBs-Karten gleich.
+
+## Zugangs-Alarm (ab 1.8.1)
+
+- `sensor.pebs_bvb_ungelesene_news` hat das Attribut `sofort_fehler` (Text aus `logik.sofort_fehlertext`, sonst leer). Steht darin
+  „abgelehnt“ oder „Kein Zugriff“, meldet sich in Home Assistant der gemeinsame Zugangs-Alarm
+  (`binary_sensor.pebs_zugang_claude_bvb` → Handy-Meldung und Karte auf der Startseite). Beschreibung:
+  `www/peBs-zugaenge/README.md` in Home Assistant. Attribut und diese Wörter nicht ändern, ohne dort mitzuziehen.

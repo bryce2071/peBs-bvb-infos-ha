@@ -160,7 +160,8 @@ class UngeleseneNewsSensor(_Basis):
     def extra_state_attributes(self) -> dict[str, Any]:
         a = self._kern.ansicht
         return {"wichtig": sum(n["ungelesen"] for n in a.get("news_highlights") or []),
-                "neueste": [n["titel"] for n in a.get("news") or [] if n["ungelesen"]][:5]}
+                "neueste": [n["titel"] for n in a.get("news") or [] if n["ungelesen"]][:5],
+                "sofort_fehler": (a.get("sofort") or {}).get("fehler") or ""}
 
 
 class NeuLetztesSpielSensor(_Basis):

@@ -378,6 +378,8 @@ def test_sofort_hilfen():
     starts = ["2026-12-13T12:30:00+00:00", "2026-12-13T13:30:00+00:00", "2026-12-13T13:50:00+00:00"]
     assert logik.starts_stunde(starts, jetzt) == ["2026-12-13T13:30:00+00:00", "2026-12-13T13:50:00+00:00"]
     assert "Token" in logik.sofort_fehlertext({"status": 401})
+    assert "abgelehnt" in logik.sofort_fehlertext({"status": 401})  # danach sucht der Zugangs-Alarm in Home Assistant
+    assert "Kein Zugriff" in logik.sofort_fehlertext({"status": 403})
     assert "nicht gefunden" in logik.sofort_fehlertext({"status": 404})
     assert "pausiert" in logik.sofort_fehlertext({"status": 400, "meldung": "routine disabled"})
 
