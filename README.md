@@ -84,8 +84,12 @@ type: custom:pebs-bvb-karte
    `custom_components/pebs_bvb/anweisung/aufgabe.md` (steht auch in der Karte unter Einstellungen). Die ausführliche
    Arbeitsanweisung holt sich die Aufgabe bei jedem Lauf von der Integration (`pebs_bvb.anweisung`) – nach Updates
    muss nichts neu eingefügt werden.
-6. Optional **Sofort-Start**: auf claude.ai/code/routines die Aufgabe bearbeiten → bei „Trigger“ auf + → API →
-   Token erzeugen; Token und Adresse in der Karte unter Einstellungen → „Sofort-Start der Claude-Aufgabe“ eintragen.
+6. Optional **Sofort-Start** – er braucht eine Aufgabe mit **API-Auslöser**: auf claude.ai/code/routines die Aufgabe
+   bearbeiten → beim Auslöser auf + → API → Token generieren. Gibt es dort kein „+“ (Aufgaben, die Claude im Chat
+   angelegt hat, kennen nur den Zeitplan), eine eigene Sofort-Aufgabe anlegen: *Neu* → *Manuell einrichten*, derselbe
+   kurze Text, nur Auslöser **API**, ein Repository auswählen, als Connector nur ha-mcp. Token und Adresse
+   (`…/routines/trig_…/fire`) **derselben** Aufgabe in der Karte unter Einstellungen → „Sofort-Start der
+   Claude-Aufgabe“ eintragen – ein Token gilt nur für seine Aufgabe, ein leeres Feld lässt den bisherigen Wert stehen.
    Der Token geht nur über die Websocket-Verbindung (`pebs_bvb/sofort`, nur Admins) an Home Assistant, wird getrennt
    von den Daten gespeichert und nie angezeigt.
 

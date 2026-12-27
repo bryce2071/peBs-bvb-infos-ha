@@ -21,7 +21,7 @@
 - Reine Logik ohne Home Assistant: `logik.py` (Mannschaftsnamen, OpenLigaDB, ESPN, Spiele zusammenführen, „Kann ich es sehen?“, Recherche prüfen, News, YouTube, offene Aufgaben), `tv.py` (Schätzung der Sender nach den deutschen TV-Rechten – bei neuen Rechteperioden anpassen: Bundesliga bis 2028/29, Champions League bis 2026/27).
 - Home-Assistant-Teil: `kern.py` (Takt jede Minute, Abrufe spielplan/news/vergleich/live/videos mit eigenen Abständen, Ansicht für Karte und Sensoren, Dienste), `quellen.py` (HTTP), `__init__.py` (Dienste, Websocket `pebs_bvb/daten` und `pebs_bvb/abonnieren`, Karte als extra_js_url), `sensor.py`, `config_flow.py`.
 - Karte `frontend/pebs-bvb-karte.js`: oben Hilfen, dann die Bausteine „gleich in allen peBs-Karten“ (Rückmeldung beim Speichern, animierter Aktualisieren-Knopf, ✕ zum Leeren, Markieren und kopieren, Weitergeben) – unverändert aus den anderen peBs-Karten übernehmen, wenn sie sich dort ändern –, dann die Klasse `PebsBvbKarte`. Die Karte setzt nur Bereiche neu, deren HTML sich geändert hat (`_setzen`), damit Videos weiterlaufen und Eingaben nicht verloren gehen. Jeder Reiter endet mit zugeklappten Erklärungen (`_erkl…`) – neue Funktionen dort beschreiben.
-- Claude-Aufgabe: Im Zeitplan steht nur der kurze Text `anweisung/aufgabe.md` (feste Regeln mit den erlaubten Diensten). Die ausführliche `anweisung/arbeitsanweisung.md` liefert der Dienst `anweisung` – Änderungen am Ablauf oder am Datenformat nur dort (und in `logik.recherche_pruefen`). Braucht Claude einen neuen Dienst, muss er auch in `aufgabe.md` – dann den kurzen Text in der Aufgabe neu einfügen. Die Arbeitsanweisung bleibt unter 20.000 Zeichen (Test).
+- Claude-Aufgabe: Im Zeitplan steht nur der kurze Text `anweisung/aufgabe.md` (feste Regeln mit den erlaubten Diensten). Die ausführliche `anweisung/arbeitsanweisung.md` liefert der Dienst `anweisung` – Änderungen am Ablauf oder am Datenformat nur dort (und in `logik.recherche_pruefen`). Braucht Claude einen neuen Dienst, muss er auch in `aufgabe.md` – dann den kurzen Text in beiden Aufgaben (planmäßig und Sofort, siehe unten) neu einfügen. Die Arbeitsanweisung bleibt unter 20.000 Zeichen (Test).
 - Sofort-Start (ab 1.1.0): Der Dienst `aktualisieren` mit `claude: true` (Karte: „Aktualisieren“, „Jetzt suchen“) startet die geplante Aufgabe über die Routine-Schnittstelle (`POST …/routines/trig_…/fire`, Kopf `anthropic-beta: experimental-cc-routine-2026-04-01`) – nur wenn `offene_aufgaben` etwas liefert, höchstens alle 10 Minuten und 6-mal pro Stunde. Token und Adresse setzt nur der Websocket-Befehl `pebs_bvb/sofort` (Admins; bewusst kein Dienst, damit der Token nicht im Ereignisverlauf steht); gespeichert in eigenem Store `pebs_bvb.sofort`, nie in Ansicht, Daten-Store, Logs oder Tests mit echten Werten.
 - Nachbereitung: offen bis `NACHBEREITUNG_STUNDEN` (72 h) nach Abpfiff oder bis Noten, bester Spieler, Video und Bericht da sind; nur Bewertungen ohne kicker-Noten gelten in den ersten `KICKER_NOTEN_STUNDEN` (24 h) als „Noten fehlen“. Die eigene YouTube-Suche läuft `VIDEO_SUCHE_STUNDEN` (72 h).
 - Videos: nur frei abrufbare Seiten aus `VIDEO_SEITEN` (YouTube, zdf.de, sportschau.de, ardmediathek.de, bundesliga.com) – keine mit Login oder Abo wie sport.sky.de; `recherche_pruefen` lehnt andere ab, `_nach_update` entfernt Altbestand. Mit „Ausblenden“ (Dienst `video_ausblenden`) verworfene Videos landen in `abgelehnte_videos` und werden weder von der eigenen YouTube-Suche noch aus der Recherche wieder übernommen (Kontext `abgelehnte_videos`).
@@ -94,3 +94,19 @@
   und Antwort davor. Erklärung zugeklappt in der Hilfe („Claude antworten (neu in 1.6)“). Abhaken durch Claude
   (`erledigen` → `<domain>.eintrag_erledigt`, peBs Assistent ab 1.68.0) gibt diese Karte nicht mit – ohne ändert sich
   nichts. Den Baustein in allen peBs-Karten gleich halten (Vorlage: eine aktuelle Karte, z. B. peBs Kontoauszüge).
+
+## Sofort-Start: Aufgabe mit API-Auslöser (Stand 14.12.2026)
+
+- Token und Adresse müssen zur selben Aufgabe gehören – ein Token gilt nur für seine Aufgabe; sonst lehnt die
+  Schnittstelle ab („abgelehnt“ → Zugangs-Alarm). `pebs_bvb/sofort` lässt ein leeres Feld unverändert: Wer nur den
+  Token tauscht, behält die alte Adresse.
+- Aufgaben, die Claude im Chat angelegt hat (`create_trigger`), haben als Auslöser nur einen Zeitplan, kein „+“ für
+  API. Dann eine eigene Sofort-Aufgabe: claude.ai/code/routines → Neu → „Manuell einrichten“, Text
+  `anweisung/aufgabe.md`, nur Auslöser API, ein Repository auswählen, Connector nur ha-mcp (die Aufgabe liest
+  Webseiten – kein Postfach-Zugriff). API-Auslöser und Token legt nur der Nutzer im Web an.
+- Beim Nutzer so eingerichtet (14.12.2026): „peBs BVB-Infos – Recherche“ (Zeitplan alle 2 Stunden, im Chat angelegt,
+  mit `update_trigger` änderbar) und „peBs BVB-Infos - Sofort ausführen“ (nur API, im Web angelegt – nur der Nutzer
+  kann sie im Editor ändern); die Adresse im Sofort-Start zeigt auf die Sofort-Aufgabe.
+- README ist angepasst. Die Karte (Einstellungen → Sofort-Start und die Hilfe darunter: „Bei „Trigger“ auf +“) und
+  `kern.TEXT_TOKEN_FALSCH` beschreiben noch nur den Weg über die bestehende Aufgabe – bei der nächsten Änderung an der
+  Karte angleichen.
