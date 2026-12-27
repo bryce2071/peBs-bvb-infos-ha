@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -975,6 +975,16 @@ PebsAktualisieren.STIL = `
     .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
   }
 `;
+
+// ------------------------------------------------------------------ Zeile „Zuletzt aktualisiert“ (gleich in allen peBs-Karten)
+// Steht neben jedem Aktualisieren-Knopf: immer mit Datum und Uhrzeit, z. B. „Zuletzt aktualisiert: 27.12.2026, 17:13 Uhr“.
+// zeit: ISO-Text, Millisekunden oder leer (dann „noch nie“). Reiner Text ohne HTML.
+const pebsStand = (zeit) => {
+  const d = new Date(typeof zeit === "string" ? zeit.trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : zeit || NaN);
+  if (Number.isNaN(d.getTime())) return "Zuletzt aktualisiert: noch nie";
+  const z = (n) => String(n).padStart(2, "0");
+  return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
+};
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
@@ -2587,6 +2597,12 @@ class PebsBvbKarte extends HTMLElement {
     return `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>peBs BVB-Infos antwortet nicht.</b><br>${esc(this._fehler)}<br><small>Ist die Integration eingerichtet (Einstellungen → Geräte & Dienste)?</small></div></div>`;
   }
 
+  /* Neuester gelungener Abruf über alle Quellen */
+  _abrufZeit() {
+    const zeiten = Object.values(this._d?.status || {}).map((s) => Date.parse((s && s.ok) || "")).filter((t) => !Number.isNaN(t));
+    return zeiten.length ? Math.max(...zeiten) : null;
+  }
+
   _kopf() {
     const d = this._d || {};
     const titel = this._config?.titel || "peBs BVB-Infos";
@@ -2595,6 +2611,7 @@ class PebsBvbKarte extends HTMLElement {
     const webseite = linkOk(d.webseite) ? d.webseite : "https://www.bvb.de";
     return `<div class="kopf"><div class="kopf-links"><div class="titel"><ha-icon icon="mdi:soccer"></ha-icon><span>${esc(titel)}</span></div>
       <div class="unter">${unter}</div>
+      ${this._d ? `<div class="unter">${pebsStand(this._abrufZeit())}</div>` : ""}
       <div class="knoepfe"><a class="knopf flach klein" href="${esc(webseite)}" target="_blank" rel="noopener" title="Offizielle Website von Borussia Dortmund"><ha-icon icon="mdi:open-in-new"></ha-icon><span>bvb.de</span></a>
       <button type="button" class="knopf flach klein" data-pebs-ak data-aktion="aktualisieren" title="Spielplan, Tabelle, Live-Daten, News und Videos jetzt abrufen – und die Claude-Recherche sofort starten, wenn etwas offen ist (z. B. Video oder Noten)"><ha-icon class="pebs-ak-ikon" icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button></div>
       ${this._claudeZeile()}</div>
@@ -2818,6 +2835,7 @@ class PebsBvbKarte extends HTMLElement {
 
   _erklSpiel() {
     return this._erkl("So funktioniert „Nächstes Spiel“", `
+      <p><b>Zuletzt aktualisiert (neu in 1.8):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.</p>
       <p><b>Claude antworten (neu in 1.6):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.</p>
       <p><b>Kann ich das Spiel sehen?</b> Grün heißt: Es läuft live bei einem Sender, den du hast (in den Einstellungen: Free-TV und Prime Video). Gelb heißt: vielleicht – z. B. weil Prime Video in der Champions League erst kurzfristig ein Dienstagsspiel auswählt oder der Sender nur geschätzt ist. Rot heißt: nur bei Sky, DAZN oder einem anderen Abo. Darunter steht, was du stattdessen gratis sehen oder hören kannst (Sportschau, Radio).</p>
       <p><b>Sender und Sendebeginn</b> recherchiert die Claude-Aufgabe (täglich und 36 Stunden vor jedem Spiel noch einmal). Solange das noch fehlt, schätzt die Integration nach den TV-Rechten – das steht dann als „vermutlich“ da. Ein ✓ steht bei allem, was du mit deinen Abos sehen kannst.</p>
