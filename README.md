@@ -72,7 +72,7 @@ Solange die Recherche einen Sender noch nicht bestätigt hat, schätzt die Integ
 
 ## Installation
 
-1. Marketplace (HACS) → Benutzerdefiniertes Repository `bryce2071/peBs-bvb-infos-ha`, Kategorie Integration →
+1. Marketplace (HACS) → Benutzerdefiniertes Repository `bryce2071/peBs-ha-bvb-infos`, Kategorie Integration →
    herunterladen, Home Assistant neu starten.
 2. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs BVB-Infos** (nichts einzugeben).
 3. Karte auf ein Dashboard (wird automatisch geladen, keine Ressource nötig):

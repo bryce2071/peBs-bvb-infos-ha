@@ -10,11 +10,11 @@
     "http",
     "websocket_api"
   ],
-  "documentation": "https://github.com/bryce2071/peBs-bvb-infos-ha",
+  "documentation": "https://github.com/bryce2071/peBs-ha-bvb-infos",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/bryce2071/peBs-bvb-infos-ha/issues",
+  "issue_tracker": "https://github.com/bryce2071/peBs-ha-bvb-infos/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.10.2"
+  "version": "1.10.3"
 }
