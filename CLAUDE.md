@@ -77,7 +77,7 @@
   kommen an.
 - Ohne ✕ bleiben Datum und Uhrzeit, Haken, Schieber und Dateiauswahl, schreibgeschützte Felder und Felder mit
   `data-pebs-x="aus"` – für Felder mit eigenem Knopf zum Leeren (hier keins).
-- In der Karte nicht eigens erklärt.
+- Erklärt zugeklappt unter „So funktionieren die News“ („So funktioniert der Kader“ nannte das ✕ im Suchfeld schon) (Punkt „✕ zum Leeren“, seit 1.10.2).
 
 ## Weitere zeigen: Ansicht bleibt stehen (ab 1.6.2)
 
