@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.10.1";
+const VERSION = "1.10.2";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -3310,6 +3310,7 @@ class PebsBvbKarte extends HTMLElement {
 
   _erklNews() {
     return this._erkl("So funktionieren die News", `<p>Alle 30 Minuten holt die Integration die neuesten Meldungen: was der <b>BVB selbst</b> auf bvb.de veröffentlicht (grün markiert), den Team-Feed von <b>kicker</b> und alles, was <b>Medien</b> zum BVB berichten (Google News). Doppelte Meldungen erscheinen nur einmal. Oben stehen die wichtigsten Nachrichten der letzten zwei Tage, kurz zusammengefasst von der Claude-Aufgabe. Ein Tipp auf die Überschrift öffnet den Artikel.</p>
+      <p><b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.</p>
       <p><b>Zähler für neue Meldungen (neu in 1.7):</b> Die orange Zahl am Reiter „News“ zählt, was du noch nicht gelesen hast – „Das Wichtigste“ und die Liste zusammen. Dieselbe Zahl zählt links im Menü bei „BVB“ mit (abschaltbar im schmalen Balken über der Karte). An den Knöpfen „BVB offiziell“, „kicker“ und „Medien“ steht, wie viel davon dort neu ist.</p>
       <p><b>Als gelesen gilt</b> eine Meldung, wenn du sie öffnest oder daneben auf „Neu ✓ Gelesen“ tippst. „Alle gelesen“ hakt alles ab, was die Liste gerade zeigt (also auch nur eine Quelle oder Suche). „Rückgängig“ nimmt das letzte Abhaken 10 Minuten lang zurück. Der Lesestand gilt für alle, die das Dashboard nutzen. Beim ersten Start zählen nur die Meldungen der letzten 24 Stunden.</p>`);
   }
