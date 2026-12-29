@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_bvb"
 NAME = "peBs BVB-Infos"
-VERSION = "1.10.3"
+VERSION = "1.11.0"
 
 SPEICHER_SCHLUESSEL = "pebs_bvb.daten"
 SPEICHER_SOFORT = "pebs_bvb.sofort"  # Token und Adresse der geplanten Aufgabe – getrennt von den Daten
@@ -111,6 +111,10 @@ LIVE_VORLAUF_MIN = 30  # so lange vor dem Anpfiff beginnt die Live-Abfrage
 LIVE_DAUER_MIN = 200  # so lange nach dem Anpfiff (Verlängerung, Elfmeterschießen) höchstens
 VIDEO_SUCHE_STUNDEN = 72  # so lange nach dem Anpfiff sucht die Integration selbst in den YouTube-Kanälen
 TAGESRECHERCHE_STUNDEN = 20
+# Kürzere tägliche Recherche (ab 1.11.0): was nicht jeden Tag nötig ist
+TAG_SPIELE = 2  # so viele kommende Spiele werden täglich geprüft, alle zusammen nur einmal pro Woche
+WOCHE_STUNDEN = 7 * 24 - 12  # etwas Luft, damit der Lauf zur gewohnten Uhrzeit nicht knapp zu früh kommt
+TRANSFER_MONATE = {1, 6, 7, 8}  # in diesen Monaten täglich nach Transfers suchen, sonst einmal pro Woche
 NACHBEREITUNG_STUNDEN = 72  # so lange nach dem Abpfiff sucht die Claude-Aufgabe Video, Noten und Bericht
 KICKER_NOTEN_STUNDEN = 24  # gibt es erst Bewertungen, wird so lange weiter nach den kicker-Noten gesucht
 

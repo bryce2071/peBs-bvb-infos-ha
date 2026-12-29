@@ -666,3 +666,39 @@ async def test_deutsch_hat_vorrang(hass):
     assert interviews.index("SSSSSSSSSSS") < interviews.index("QQQQQQQQQQQ")
     offen = await _dienst(hass, "offene_recherche")
     assert offen["kontext"]["videos_vorhanden"]["nur_englisch"]["letztes_spiel"] == []
+
+
+async def test_kurze_tagesrecherche(hass):
+    kern = await _einrichten(hass)
+    # Ohne Kader geht der Gesundheitszustand nicht
+    erst = await _dienst(hass, "offene_recherche")
+    assert erst["aufgaben"][0]["umfang"]["spiele_alle"] and erst["aufgaben"][0]["umfang"]["kader"] == "voll"
+    r = await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {"kader_status": {
+        "ausfaelle": [{"name": "Felix Nmecha", "status": "verletzt"}]}}})
+    assert not r["ok"] and "noch keinen Kader" in r["fehler"][0]
+    spiel = {"wettbewerb": "Bundesliga", "anpfiff": "2026-12-12T15:30:00+01:00", "heim": "Borussia Dortmund",
+             "gast": "FC Augsburg", "tv": [{"sender": "Sky / WOW", "art": "sky"}]}
+    villa = {"wettbewerb": "Champions League", "anpfiff": "2027-01-19T21:00:00+01:00", "heim": "Aston Villa",
+             "gast": "Borussia Dortmund", "tv": [{"sender": "Prime Video", "art": "prime"}]}
+    await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {"spiele": [spiel, villa], "transfers": {"liste": []},
+        "kader": {"spieler": [{"name": "Felix Nmecha", "tore": 6}, {"name": "Serhou Guirassy", "tore": 7}]}}})
+    stand = kern.daten["recherche_stand"]
+    ganz, kader_stand = stand["spiele_alle"], stand["kader"]
+    assert ganz == stand["spiele"]
+    # Am nächsten Tag nur noch das Kurze
+    kern.daten["letzter_tageslauf"] = None
+    offen = await _dienst(hass, "offene_recherche")
+    u = offen["aufgaben"][0]["umfang"]
+    assert not u["spiele_alle"] and len(u["spiele"]) == 2 and u["kader"] == "gesundheit"
+    assert offen["kontext"]["kader_namen"] == ["Felix Nmecha", "Serhou Guirassy"]
+    r = await _dienst(hass, "recherche_speichern", {"aufgabe": "tag", "daten": {"spiele": [spiel], "kader_status": {
+        "ausfaelle": [{"name": "Nmecha", "status": "verletzt", "status_text": "Knie"}]}}})
+    assert r["ok"] and r["gespeichert"] == ["spiele", "kader_status"] and not r["fehler"]
+    k = kern.ansicht["kader"]
+    assert [(p["status"], p["tore"]) for p in k["spieler"]] == [("verletzt", 6), ("fit", 7)] and k["status_stand"]
+    assert stand["spiele_alle"] == ganz and stand["kader"] == kader_stand
+    # Was nicht geprüft wurde, bleibt mit seinem Sender stehen
+    assert next(s for s in kern.ansicht["spiele"] if s["gegner"] == "Aston Villa")["sehbar"]["wert"] == "ja"
+    # „Alles neu“ holt weiterhin alles
+    alles = (await _dienst(hass, "offene_recherche", {"alles": True}))["aufgaben"][0]["umfang"]
+    assert alles["spiele_alle"] and alles["kader"] == "voll" and alles["transfers"]

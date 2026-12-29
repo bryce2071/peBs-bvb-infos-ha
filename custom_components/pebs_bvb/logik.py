@@ -22,25 +22,28 @@ from .const import (
     BVB_OPENLIGA_ID,
     BVB_ORT,
     BVB_STADION,
+    CLIP_ARTEN,
+    KICKER_NOTEN_STUNDEN,
+    LAUF_PAUSE_STUNDEN,
     MAX_BERICHTE,
+    MAX_CLIPS,
     MAX_KADER,
     MAX_NOTEN,
+    MAX_PROTOKOLL,
     MAX_SPIELE,
     MAX_TABELLE,
     MAX_TEXT,
     MAX_TORJAEGER,
-    KICKER_NOTEN_STUNDEN,
-    LAUF_PAUSE_STUNDEN,
-    MAX_PROTOKOLL,
     MAX_TRANSFERS,
     NACHBEREITUNG_STUNDEN,
-    CLIP_ARTEN,
-    MAX_CLIPS,
     PK_VOR_TAGE,
     SOFORT_MAX_STUNDE,
     TAGESRECHERCHE_STUNDEN,
+    TAG_SPIELE,
+    TRANSFER_MONATE,
     VIDEO_NEU_TAGE,
     VIDEO_SEITEN,
+    WOCHE_STUNDEN,
 )
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -746,12 +749,66 @@ def _kader(k: Any, fehler: list[str], heute: date) -> dict[str, Any] | None:
             "position": POSITIONEN.get(text(p.get("position"), 20).lower(), text(p.get("position"), 20)),
             "geburtsdatum": geburt, "alter": alter, "nation": text(p.get("nation"), 40),
             "spiele": zahl(p.get("spiele")), "tore": zahl(p.get("tore")), "vorlagen": zahl(p.get("vorlagen")),
-            "minuten": zahl(p.get("minuten")), "status": status, "status_text": text(p.get("status_text"), 160),
+            "status": status, "status_text": text(p.get("status_text"), 160),
             "rueckkehr": text(p.get("rueckkehr"), 60), "vertrag_bis": text(p.get("vertrag_bis"), 20),
             "kapitaen": bool(p.get("kapitaen")),
         })
     return {"spieler": spieler, "wettbewerb": text(k.get("wettbewerb"), 60) or "alle Wettbewerbe",
             "trainer": text(k.get("trainer"), 60), "quelle": text(k.get("quelle"), 200)}
+
+
+def _kader_status(k: Any, fehler: list[str], heute: date) -> dict[str, Any] | None:
+    """Nur der Gesundheitszustand (ab 1.11.0): ausfaelle = alle, die nicht fit sind; neu = neue Spieler wie im Kader;
+    weg = Namen, die nicht mehr zum Kader gehören. Eine leere Liste ausfaelle gilt nur mit alle_fit."""
+    if not isinstance(k, dict) or not isinstance(k.get("ausfaelle"), list):
+        fehler.append("kader_status: ausfaelle (Liste) fehlt")
+        return None
+    if not k["ausfaelle"] and k.get("alle_fit") is not True:
+        fehler.append("kader_status: ausfaelle ist leer – nur mit alle_fit: true, wenn wirklich alle fit sind")
+        return None
+    ausfaelle = (_kader({"spieler": k["ausfaelle"]}, fehler, heute) or {}).get("spieler") or []
+    if k["ausfaelle"] and not ausfaelle:
+        return None
+    neu = (_kader({"spieler": k["neu"]}, fehler, heute) or {}).get("spieler") or [] if isinstance(k.get("neu"), list) else []
+    weg = [text(n, 60) for n in k["weg"][:MAX_KADER] if text(n)] if isinstance(k.get("weg"), list) else []
+    return {"ausfaelle": [{f: p[f] for f in ("name", "status", "status_text", "rueckkehr")} for p in ausfaelle],
+            "neu": neu, "weg": weg, "trainer": text(k.get("trainer"), 60)}
+
+
+def _spieler_finden(spieler: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
+    """Spieler nach Namen: ganz gleich (ohne Akzente), sonst der einzige mit demselben Nachnamen."""
+    g = _grund(name)
+    gleich = [p for p in spieler if _grund(p["name"]) == g]
+    if gleich or not g:
+        return gleich[0] if gleich else None
+    nach = [p for p in spieler if (_grund(p["name"]).split() or [""])[-1] == g.split()[-1]]
+    return nach[0] if len(nach) == 1 else None
+
+
+def kader_status_anwenden(kader: dict[str, Any], status: dict[str, Any], fehler: list[str]) -> dict[str, Any]:
+    """Gesundheitszustand in den gespeicherten Kader übernehmen; wer nicht unter ausfaelle steht, ist fit. Zahlen,
+    Verträge und Stand des Kaders bleiben."""
+    spieler = [dict(p) for p in kader.get("spieler") or []]
+    for name in status["weg"]:
+        p = next((x for x in spieler if _grund(x["name"]) == _grund(name)), None)
+        if p:
+            spieler.remove(p)
+        else:
+            fehler.append(f"kader_status.weg: „{name}“ steht nicht im Kader")
+    for p in status["neu"]:
+        if not any(_grund(x["name"]) == _grund(p["name"]) for x in spieler):
+            spieler.append(dict(p))
+    betroffen: dict[int, dict[str, Any]] = {}
+    for a in status["ausfaelle"]:
+        p = _spieler_finden(spieler, a["name"])
+        if p is None:
+            fehler.append(f"kader_status: „{a['name']}“ steht nicht im Kader – Name wie im Kader schreiben oder unter neu")
+        else:
+            betroffen[id(p)] = a
+    for p in spieler:
+        a = betroffen.get(id(p)) or {"status": "fit", "status_text": "", "rueckkehr": ""}
+        p.update({f: a[f] for f in ("status", "status_text", "rueckkehr")})
+    return {**kader, "spieler": spieler, **({"trainer": status["trainer"]} if status["trainer"] else {})}
 
 
 def _transfers(t: Any, fehler: list[str]) -> dict[str, Any] | None:
@@ -887,6 +944,10 @@ def recherche_pruefen(daten: Any, heute: date) -> tuple[dict[str, Any], list[str
         k = _kader(daten["kader"], fehler, heute)
         if k:
             aus["kader"] = k
+    if "kader_status" in daten:
+        ks = _kader_status(daten["kader_status"], fehler, heute)
+        if ks:
+            aus["kader_status"] = ks
     if "transfers" in daten:
         t = _transfers(daten["transfers"], fehler)
         if t:
@@ -945,7 +1006,7 @@ def recherche_pruefen(daten: Any, heute: date) -> tuple[dict[str, Any], list[str
                            "link": link(n.get("link")), "quelle": text(n.get("quelle"), 60),
                            "datum": iso(zeit(n.get("datum"))) or ""})
         aus["news_highlights"] = hl
-    unbekannt = set(daten) - {"spiele", "vergleich", "kader", "transfers", "tabellen", "torjaeger", "spielbericht",
+    unbekannt = set(daten) - {"spiele", "vergleich", "kader", "kader_status", "transfers", "tabellen", "torjaeger", "spielbericht",
                               "trikot", "youtube_kanaele", "news_highlights", "clips"}
     if unbekannt:
         fehler.append(f"unbekannte Teile ignoriert: {', '.join(sorted(unbekannt))}")
@@ -1368,13 +1429,44 @@ def clips_finden(videos: list[dict[str, Any]], spiel: dict[str, Any], abgelehnt:
 
 # ---------------------------------------------------------------- Was soll Claude recherchieren?
 
+def tagesumfang(zustand: dict[str, Any], jetzt: datetime, alles: bool = False) -> dict[str, Any]:
+    """Was die tägliche Recherche heute umfasst (ab 1.11.0). spiele_alle: ganzer Spielplan mit Sendern (einmal pro
+    Woche), sonst nur spiele (die nächsten TAG_SPIELE). kader: „voll“ nach einem Spiel, sonst „gesundheit“.
+    transfers: im Transferfenster täglich, sonst einmal pro Woche."""
+    staende = zustand.get("recherche_stand") or {}
+
+    def alt(*namen: str) -> bool:
+        z = next((x for x in (zeit(staende.get(n)) for n in namen) if x), None)
+        return z is None or jetzt - z >= timedelta(hours=WOCHE_STUNDEN)
+
+    spiele = zustand.get("spiele") or []
+    kommend = [s for s in spiele if spiel_zustand(s, jetzt) != "beendet"]
+    _, letztes = naechstes_und_letztes(spiele, jetzt)
+    kader_stand = zeit(staende.get("kader"))
+    anpfiff = zeit((letztes or {}).get("anpfiff"))
+    gespielt = bool(anpfiff and (kader_stand is None or anpfiff + SPIELDAUER > kader_stand))
+    spiele_alle = alles or not kommend or alt("spiele_alle", "spiele")
+    return {
+        "spiele_alle": spiele_alle, "spiele": [] if spiele_alle else [s["key"] for s in kommend[:TAG_SPIELE]],
+        "kader": "voll" if alles or kader_stand is None or not zustand.get("kader_da") or gespielt else "gesundheit",
+        "transfers": alles or lokal(jetzt).month in TRANSFER_MONATE or alt("transfers"),
+    }
+
+
+def umfang_text(u: dict[str, Any]) -> str:
+    return ", ".join(["alle Spiele mit Sendern" if u["spiele_alle"] else f"Sender der nächsten {len(u['spiele'])} Spiele",
+                      "ganzer Kader mit Zahlen" if u["kader"] == "voll" else "Verletzte und Gesperrte",
+                      *(["Transfers"] if u["transfers"] else []), "wichtigste News"])
+
+
 def offene_aufgaben(zustand: dict[str, Any], jetzt: datetime) -> list[dict[str, Any]]:
     """Aufgaben für die Claude-Recherche. zustand: spiele (vereint, mit tv_quelle), berichte, recherche_stand,
     letzter_tageslauf."""
     aufgaben: list[dict[str, Any]] = []
     letzter = zeit(zustand.get("letzter_tageslauf"))
     if not letzter or jetzt - letzter >= timedelta(hours=TAGESRECHERCHE_STUNDEN):
-        aufgaben.append({"art": "tag", "grund": "Tägliche Recherche: Spiele mit TV, Kader, Transfers, Tabellen"})
+        umfang = tagesumfang(zustand, jetzt)
+        aufgaben.append({"art": "tag", "grund": f"Tägliche Recherche: {umfang_text(umfang)}", "umfang": umfang})
     spiele = zustand.get("spiele") or []
     naechstes, letztes = naechstes_und_letztes(spiele, jetzt)
     if naechstes and not any(a["art"] == "tag" for a in aufgaben):

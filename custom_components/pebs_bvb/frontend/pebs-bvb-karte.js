@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.10.3";
+const VERSION = "1.11.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -69,6 +69,7 @@ const VIDEO_ARTEN = {
 // Protokoll der Claude-Läufe: Aufgaben und gespeicherte Teile in Worten
 const PROTOKOLL_AUFGABEN = { tag: "Tägliche Recherche", tv: "Sender prüfen", nachbereitung: "Nachbereitung", alles: "Alles neu" };
 const PROTOKOLL_TEILE = {
+  kader_status: "Verletzte und Gesperrte",
   spiele: "Spiele", vergleich: "Vergleich", kader: "Kader", transfers: "Transfers", tabellen: "Tabellen", torjaeger: "Torjäger",
   trikot: "Trikot", youtube_kanaele: "YouTube-Kanäle", news_highlights: "News", clips: "Videos", spielbericht: "Spielbericht",
 };
@@ -2926,7 +2927,7 @@ class PebsBvbKarte extends HTMLElement {
       <p><b>Zuletzt aktualisiert (neu in 1.8):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.</p>
       <p><b>Claude antworten (neu in 1.6):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.</p>
       <p><b>Kann ich das Spiel sehen?</b> Grün heißt: Es läuft live bei einem Sender, den du hast (in den Einstellungen: Free-TV und Prime Video). Gelb heißt: vielleicht – z. B. weil Prime Video in der Champions League erst kurzfristig ein Dienstagsspiel auswählt oder der Sender nur geschätzt ist. Rot heißt: nur bei Sky, DAZN oder einem anderen Abo. Darunter steht, was du stattdessen gratis sehen oder hören kannst (Sportschau, Radio).</p>
-      <p><b>Sender und Sendebeginn</b> recherchiert die Claude-Aufgabe (täglich und 36 Stunden vor jedem Spiel noch einmal). Solange das noch fehlt, schätzt die Integration nach den TV-Rechten – das steht dann als „vermutlich“ da. Ein ✓ steht bei allem, was du mit deinen Abos sehen kannst.</p>
+      <p><b>Sender und Sendebeginn</b> recherchiert die Claude-Aufgabe: für die nächsten zwei Spiele täglich, für alle übrigen einmal pro Woche (neu in 1.11), und 36 Stunden vor jedem Spiel noch einmal. Solange das noch fehlt, schätzt die Integration nach den TV-Rechten – das steht dann als „vermutlich“ da. Ein ✓ steht bei allem, was du mit deinen Abos sehen kannst.</p>
       <p><b>Ort und Land</b> kommen aus OpenLigaDB bzw. der Recherche, die Anstoßzeit in der Bundesliga direkt von OpenLigaDB (ändert sich, sobald die DFL ein Spiel neu ansetzt).</p>
       <p><b>Live:</b> Ab 30 Minuten vor dem Anpfiff holt die Integration jede Minute Stand, Tore, Karten, Wechsel, Statistik und Aufstellung (ESPN). Oben erscheint dann auf allen Reitern ein roter LIVE-Streifen.</p>
       <p><b>Direkter Vergleich:</b> Bilanz und letzte Duelle über alle Wettbewerbe aus der Recherche; solange die fehlt, die Bundesliga-Duelle aus OpenLigaDB.</p>
@@ -3149,7 +3150,7 @@ class PebsBvbKarte extends HTMLElement {
 
   _erklSpielplan() {
     return this._erkl("So funktioniert der Spielplan", `
-      <p>Alle Spiele der Profis: Bundesliga direkt von OpenLigaDB (alle 30 Minuten, am Spieltag alle 5 Minuten), Champions League, DFB-Pokal, Supercup und Testspiele aus der täglichen Claude-Recherche.</p>
+      <p>Alle Spiele der Profis: Bundesliga direkt von OpenLigaDB (alle 30 Minuten, am Spieltag alle 5 Minuten), Champions League, DFB-Pokal, Supercup und Testspiele aus der Claude-Recherche – die nächsten zwei Spiele täglich, der ganze Spielplan einmal pro Woche (neu in 1.11).</p>
       <p>Rechts siehst du, ob du ein Spiel sehen kannst: <ha-icon class="sb-icon gut" icon="mdi:check-circle"></ha-icon> ja, <ha-icon class="sb-icon warnung" icon="mdi:help-circle"></ha-icon> vielleicht, <ha-icon class="sb-icon fehler" icon="mdi:close-circle"></ha-icon> nein, <ha-icon class="sb-icon info" icon="mdi:help-circle-outline"></ha-icon> noch unklar. Antippen klappt Ort, Sender und Sendebeginn auf. Ein „?“ hinter der Uhrzeit heißt: noch nicht genau angesetzt – bei Bundesligaspielen in mehr als vier Wochen mit Samstag 15:30 Uhr (englische Woche: Dienstag/Mittwoch 20:30 Uhr) ist das meist nur der Platzhalter, bis die DFL den Spieltag zeitgenau ansetzt.</p>
       <p>Sender mit „(vermutlich)“ sind nach den TV-Rechten geschätzt; die Claude-Recherche prüft die Spiele der nächsten 45 Tage und ersetzt die Schätzung durch die echten Sender.</p>`);
   }
@@ -3175,7 +3176,7 @@ class PebsBvbKarte extends HTMLElement {
   }
 
   _erklTabellen() {
-    return this._erkl("So funktionieren die Tabellen", `<p>Die <b>Bundesliga-Tabelle</b> kommt direkt von OpenLigaDB und ist am Spieltag nach wenigen Minuten aktuell. Die <b>Champions-League-Tabelle</b> (Ligaphase: Platz 1–8 direkt im Achtelfinale, 9–24 Play-offs) recherchiert die Claude-Aufgabe täglich, solange der BVB in einer Ligaphase spielt. Die BVB-Zeile ist hervorgehoben.</p>`);
+    return this._erkl("So funktionieren die Tabellen", `<p>Die <b>Bundesliga-Tabelle</b> kommt direkt von OpenLigaDB und ist am Spieltag nach wenigen Minuten aktuell. Die <b>Champions-League-Tabelle</b> (Ligaphase: Platz 1–8 direkt im Achtelfinale, 9–24 Play-offs) recherchiert die Claude-Aufgabe nach jedem Spieltag, solange der BVB in einer Ligaphase spielt. Die BVB-Zeile ist hervorgehoben.</p>`);
   }
 
   // ------------------------------------------------------------ Torjäger
@@ -3200,14 +3201,14 @@ class PebsBvbKarte extends HTMLElement {
   }
 
   _erklTorjaeger() {
-    return this._erkl("So funktionieren Torjäger und Scorer", `<p><b>Bundesliga: Tore</b> zählt die Integration selbst aus allen Bundesliga-Spielen (OpenLigaDB, ohne Eigentore, mit Elfmetern). <b>Scorer</b> = Tore + Vorlagen; die Liga-Scorerliste recherchiert die Claude-Aufgabe täglich.</p><p><b>BVB intern</b> zeigt nur BVB-Spieler – aus dem Kader der Recherche über alle Wettbewerbe. Solange der fehlt, stehen dort die Bundesliga-Tore aus OpenLigaDB.</p>`);
+    return this._erkl("So funktionieren Torjäger und Scorer", `<p><b>Bundesliga: Tore</b> zählt die Integration selbst aus allen Bundesliga-Spielen (OpenLigaDB, ohne Eigentore, mit Elfmetern). <b>Scorer</b> = Tore + Vorlagen; die Liga-Scorerliste recherchiert die Claude-Aufgabe nach jedem Spieltag.</p><p><b>BVB intern</b> zeigt nur BVB-Spieler – aus dem Kader der Recherche über alle Wettbewerbe. Solange der fehlt, stehen dort die Bundesliga-Tore aus OpenLigaDB.</p>`);
   }
 
   // ------------------------------------------------------------ Kader
 
   _tabKader() {
     const k = this._d.kader;
-    if (!k || !(k.spieler || []).length) return [["leer", this._leer("mdi:account-group-outline", "Noch kein Kader – die Claude-Aufgabe recherchiert ihn täglich.")], ["erkl", this._erklKader()]];
+    if (!k || !(k.spieler || []).length) return [["leer", this._leer("mdi:account-group-outline", "Noch kein Kader – die Claude-Aufgabe recherchiert ihn beim nächsten Lauf.")], ["erkl", this._erklKader()]];
     const werkzeug = `<div class="werkzeug"><div class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input type="search" data-feld="kader-suche" placeholder="Spieler, Nation, Position suchen" value="${esc(this._kaderSuche)}"></div>
       <div class="pchips">${[["alle", "Alle"], ["ausfall", "Verletzt & angeschlagen"]].map(([id, t]) => `<button type="button" class="pchip${this._kaderFilter === id ? " an" : ""}" data-aktion="kader-filter" data-wert="${id}">${t}</button>`).join("")}
       <select data-feld="kader-sort" class="auswahl">${[["position", "nach Position"], ["nr", "nach Nummer"], ["tore", "nach Toren"], ["scorer", "nach Scorerpunkten"], ["spiele", "nach Spielen"], ["alter", "nach Alter"], ["status", "nach Status"]].map(([id, t]) => `<option value="${id}"${this._kaderSort === id ? " selected" : ""}>${t}</option>`).join("")}</select></div></div>`;
@@ -3242,18 +3243,18 @@ class PebsBvbKarte extends HTMLElement {
     } else html = spieler.map(zeile).join("");
     const ausfaelle = (k.spieler || []).filter((p) => p.status !== "fit").length;
     return `<div class="kader-kopf"><span><b>${(k.spieler || []).length}</b> Spieler${k.trainer ? ` · Trainer: <b>${esc(k.trainer)}</b>` : ""}</span><span class="${ausfaelle ? "orange" : "gruen"}">${ausfaelle ? `${ausfaelle} nicht fit` : "alle fit"}</span></div>
-      <div class="tabelle-rahmen"><table class="tbl kader">${kopf}<tbody>${html}</tbody></table></div>${this._stand(k.stand, `${k.wettbewerb ? `Zahlen: ${k.wettbewerb}` : ""}${k.quelle ? ` · ${k.quelle}` : ""}`)}`;
+      <div class="tabelle-rahmen"><table class="tbl kader">${kopf}<tbody>${html}</tbody></table></div>${k.status_stand ? this._stand(k.status_stand, "Gesundheit (Claude-Recherche)") : ""}${this._stand(k.stand, `${k.wettbewerb ? `Zahlen: ${k.wettbewerb}` : ""}${k.quelle ? ` · ${k.quelle}` : ""}`)}`;
   }
 
   _erklKader() {
-    return this._erkl("So funktioniert der Kader", `<p>Der komplette Profikader mit Rückennummer, Alter, Einsätzen, Toren und Vorlagen der laufenden Saison und dem <b>Gesundheitszustand</b> (fit, angeschlagen, verletzt mit voraussichtlicher Rückkehr, gesperrt …). Die Claude-Aufgabe recherchiert ihn jeden Tag (bvb.de, Pressekonferenz, kicker, LigaInsider). Die Zahl am Reiter zeigt, wie viele Spieler gerade nicht fit sind.</p><p>Suchen, sortieren (Position, Nummer, Tore, Scorer, Spiele, Alter, Status) und mit „Verletzt & angeschlagen“ nur die Ausfälle zeigen. Das ✕ im Suchfeld leert es.</p>`);
+    return this._erkl("So funktioniert der Kader", `<p>Der komplette Profikader mit Rückennummer, Alter, Einsätzen, Toren und Vorlagen der laufenden Saison und dem <b>Gesundheitszustand</b> (fit, angeschlagen, verletzt mit voraussichtlicher Rückkehr, gesperrt …). <b>Neu in 1.11:</b> Wer verletzt, gesperrt oder wieder fit ist, prüft die Claude-Aufgabe jeden Tag (bvb.de, Pressekonferenz, kicker, LigaInsider). Einsätze, Tore, Vorlagen und Verträge holt sie nur noch nach einem Spiel – dazwischen ändern sie sich kaum. Unter der Liste steht beides mit eigenem Stand. Die Zahl am Reiter zeigt, wie viele Spieler gerade nicht fit sind.</p><p>Suchen, sortieren (Position, Nummer, Tore, Scorer, Spiele, Alter, Status) und mit „Verletzt & angeschlagen“ nur die Ausfälle zeigen. Das ✕ im Suchfeld leert es.</p>`);
   }
 
   // ------------------------------------------------------------ Transfers
 
   _tabTransfers() {
     const t = this._d.transfers;
-    if (!t || !(t.liste || []).length) return [["leer", this._leer("mdi:swap-horizontal", "Noch keine Transfers – die Claude-Aufgabe recherchiert sie täglich.")], ["erkl", this._erklTransfers()]];
+    if (!t || !(t.liste || []).length) return [["leer", this._leer("mdi:swap-horizontal", "Noch keine Transfers – die Claude-Aufgabe recherchiert sie beim nächsten Lauf.")], ["erkl", this._erklTransfers()]];
     const fixe = ["fix", "verlaengert", "leihe", "kaufoption"];
     const chips = `<div class="pchips">${[["alle", "Alle"], ["fix", "Sicher"], ["geruecht", "Gerüchte"]].map(([id, x]) => `<button type="button" class="pchip${this._transferStatus === id ? " an" : ""}" data-aktion="transfer-status" data-wert="${id}">${x}</button>`).join("")}<span class="trenner"></span>${[["alle", "Zu- & Abgänge"], ["zugang", "Zugänge"], ["abgang", "Abgänge"]].map(([id, x]) => `<button type="button" class="pchip${this._transferRichtung === id ? " an" : ""}" data-aktion="transfer-richtung" data-wert="${id}">${x}</button>`).join("")}</div>`;
     const liste = (t.liste || []).filter((e) => (this._transferStatus === "alle" || (this._transferStatus === "fix" ? fixe.includes(e.status) : !fixe.includes(e.status))) && (this._transferRichtung === "alle" || e.richtung === this._transferRichtung));
@@ -3273,7 +3274,7 @@ class PebsBvbKarte extends HTMLElement {
   }
 
   _erklTransfers() {
-    return this._erkl("So funktionieren die Transfers", `<p><b>Sicher</b> sind offiziell verkündete Wechsel, Leihen und Vertragsverlängerungen. <b>Gerüchte</b> stammen aus seriösen Medien (kicker, Sky Sport, Bild, Ruhr Nachrichten …) mit der dort genannten Ablöse und einer Einschätzung der Wahrscheinlichkeit. Die Claude-Aufgabe aktualisiert die Liste täglich; Erledigtes und Dementiertes fällt heraus.</p>`);
+    return this._erkl("So funktionieren die Transfers", `<p><b>Sicher</b> sind offiziell verkündete Wechsel, Leihen und Vertragsverlängerungen. <b>Gerüchte</b> stammen aus seriösen Medien (kicker, Sky Sport, Bild, Ruhr Nachrichten …) mit der dort genannten Ablöse und einer Einschätzung der Wahrscheinlichkeit. Die Claude-Aufgabe aktualisiert die Liste im Januar und von Juni bis August täglich, sonst einmal pro Woche (neu in 1.11); Erledigtes und Dementiertes fällt heraus.</p>`);
   }
 
   // ------------------------------------------------------------ News
@@ -3390,7 +3391,7 @@ class PebsBvbKarte extends HTMLElement {
       <li><b>ESPN</b>: Live-Stand, Ereignisse, Statistik und Aufstellung während und nach dem Spiel – in allen Wettbewerben.</li>
       <li><b>Google News und kicker</b>: News, alle 30 Minuten.</li>
       <li><b>YouTube</b> (nur offizielle Kanäle von Sendern und Vereinen): Video-Zusammenfassungen nach dem Spiel.</li>
-      <li><b>Claude-Aufgabe</b>: recherchiert nach ihrem Zeitplan (siehe „Claude-Aufgabe“ oben), was es nirgends als Schnittstelle gibt – Sender und Sendebeginn, Champions League, DFB-Pokal, Kader mit Gesundheitszustand, Transfers, Noten, bester Spieler, Video, Trikot. Die tägliche Recherche läuft einmal am Tag, die Nachbereitung eines Spiels bis 3 Tage danach oder bis alles da ist. Läufe ohne offene Aufgabe enden sofort.</li></ul>
+      <li><b>Claude-Aufgabe</b>: recherchiert nach ihrem Zeitplan (siehe „Claude-Aufgabe“ oben), was es nirgends als Schnittstelle gibt – Sender und Sendebeginn, Champions League, DFB-Pokal, Kader mit Gesundheitszustand, Transfers, Noten, bester Spieler, Video, Trikot. Die tägliche Recherche läuft einmal am Tag – seit 1.11 kürzer: jeden Tag nur die Sender der nächsten zwei Spiele, Verletzte und Gesperrte und die wichtigsten News; einmal pro Woche der ganze Spielplan mit allen Sendern; nach einem Spiel die Zahlen im Kader; Transfers im Januar und von Juni bis August täglich, sonst wöchentlich. Was beim nächsten Lauf dran ist, steht oben unter „Claude-Aufgabe“. Die Nachbereitung eines Spiels bis 3 Tage danach oder bis alles da ist. Läufe ohne offene Aufgabe enden sofort.</li></ul>
       <p>„Aktualisieren“ oben ruft OpenLigaDB, ESPN, News und Videos sofort ab – und startet die Claude-Aufgabe gleich mit, wenn etwas offen ist und der Sofort-Start eingerichtet ist.</p>
       <p><b>Protokoll der Claude-Läufe (neu in 1.5):</b> Unter „Claude-Aufgabe“ steht zugeklappt jeder Lauf mit Datum und Uhrzeit, der Aufgabe und dem Ergebnistext, den die Claude-Aufgabe zum Schluss meldet – darunter, was offen war, was gespeichert wurde und was nicht geklappt hat. Der neueste Lauf steht oben, aufbewahrt werden die letzten 50. Läufe, bei denen nichts offen war (die enden sofort), sind zu einem Eintrag mit Anzahl zusammengefasst. Ein Lauf, der gerade arbeitet, steht oben mit „läuft gerade“; meldet er sich zwei Stunden lang nicht mehr, steht er als „ohne Abschluss“ da. Aufgeklappt bleibt das Protokoll offen, auch wenn neue Einträge kommen.</p>
       <p><b>Ansicht bleibt stehen (neu in 1.4):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.</p>`);

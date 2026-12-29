@@ -547,3 +547,55 @@ def test_deutsch_hat_vorrang():
     hl_de = vid("K", "RB Leipzig - Borussia Dortmund Highlights Bundesliga, 14. Spieltag | Sportschau", 18, tag=20)
     assert logik.highlight_finden([hl_en, hl_de], spiel)["url"] == hl_de["url"]
     assert logik.highlight_finden([hl_en], spiel)["url"] == hl_en["url"]
+
+
+# ---------------------------------------------------------------- Kürzere tägliche Recherche (ab 1.11.0)
+
+
+def test_tagesumfang():
+    def spiel(tage, gegner):
+        a = jetzt + timedelta(days=tage)
+        return {"key": f"{tage}|{gegner}", "anpfiff": logik.iso(a), "gegner": gegner}
+
+    jetzt = logik.zeit("2026-11-20T08:41:00+00:00")
+    alt = lambda tage: logik.iso(jetzt - timedelta(days=tage))  # noqa: E731
+    spiele = [spiel(-5, "a"), spiel(3, "b"), spiel(6, "c"), spiel(20, "d")]
+    zustand = {"spiele": spiele, "kader_da": True,
+               "recherche_stand": {"spiele": alt(1), "kader": alt(1), "transfers": alt(1)}}
+    u = logik.tagesumfang(zustand, jetzt)
+    assert u == {"spiele_alle": False, "spiele": ["3|b", "6|c"], "kader": "gesundheit", "transfers": False}
+    # Einmal pro Woche alles; der Stand des ganzen Spielplans geht vor dem der täglichen Prüfung
+    zustand["recherche_stand"] |= {"spiele_alle": alt(7), "transfers": alt(7)}
+    u = logik.tagesumfang(zustand, jetzt)
+    assert u["spiele_alle"] and u["spiele"] == [] and u["transfers"]
+    # Nach einem Spiel die Zahlen im Kader
+    zustand["recherche_stand"]["kader"] = alt(6)
+    assert logik.tagesumfang(zustand, jetzt)["kader"] == "voll"
+    # Januar: Transfers täglich
+    januar = logik.zeit("2027-01-05T08:41:00+00:00")
+    assert logik.tagesumfang({"recherche_stand": {"transfers": "2027-01-04T08:41:00+00:00"}}, januar)["transfers"]
+    # Noch nichts da oder alles gewünscht
+    for leer in (logik.tagesumfang({"spiele": spiele}, jetzt), logik.tagesumfang(zustand, jetzt, alles=True)):
+        assert leer["spiele_alle"] and leer["kader"] == "voll" and leer["transfers"]
+
+
+def test_kader_status():
+    heute = logik.lokal(logik.zeit("2026-11-20T08:41:00+00:00")).date()
+    kader = {"stand": "x", "trainer": "T", "spieler": [
+        {"name": "José Álvarez", "status": "verletzt", "status_text": "Knie", "rueckkehr": "bald", "tore": 3},
+        {"name": "Max Muster", "status": "fit", "status_text": "", "rueckkehr": "", "tore": 1}]}
+    aus, fehler = logik.recherche_pruefen({"kader_status": {
+        "ausfaelle": [{"name": "Muster", "status": "gesperrt", "status_text": "Rot"}, {"name": "Fremd", "status": "krank"}],
+        "neu": [{"name": "Neu Zugang", "position": "Sturm"}], "weg": ["Gibt Es Nicht"]}}, heute)
+    assert fehler == []
+    neu = logik.kader_status_anwenden(kader, aus["kader_status"], fehler)
+    a, m, n = neu["spieler"]
+    assert (a["status"], a["status_text"], a["tore"]) == ("fit", "", 3)
+    assert (m["status"], m["status_text"], m["tore"]) == ("gesperrt", "Rot", 1) and n["name"] == "Neu Zugang"
+    assert neu["stand"] == "x" and neu["trainer"] == "T" and len(fehler) == 2
+    assert kader["spieler"][0]["status"] == "verletzt"  # das Original bleibt unverändert
+    # Eine leere Liste macht nicht aus Versehen alle gesund
+    aus, fehler = logik.recherche_pruefen({"kader_status": {"ausfaelle": []}}, heute)
+    assert not aus and "alle_fit" in fehler[0]
+    aus, fehler = logik.recherche_pruefen({"kader_status": {"ausfaelle": [], "alle_fit": True}}, heute)
+    assert aus["kader_status"]["ausfaelle"] == [] and not fehler

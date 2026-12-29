@@ -770,7 +770,9 @@ class BvbKern:
         _, letztes = logik.naechstes_und_letztes(spiele, jetzt)
         video = bool(letztes and self.daten["auto"]["videos"].get(letztes["key"]))
         return {"spiele": spiele, "berichte": self.daten["berichte"],
-                "letzter_tageslauf": self.daten["letzter_tageslauf"], "video_gefunden": video}
+                "letzter_tageslauf": self.daten["letzter_tageslauf"], "video_gefunden": video,
+                "recherche_stand": self.daten["recherche_stand"],
+                "kader_da": bool((self.daten["recherche"].get("kader") or {}).get("spieler"))}
 
     # ------------------------------------------------------------ Dienste
 
@@ -975,11 +977,14 @@ class BvbKern:
         aufgaben = logik.offene_aufgaben(zustand, jetzt)
         _, letztes = logik.naechstes_und_letztes(zustand["spiele"], jetzt)
         if alles:
-            if not any(a["art"] == "tag" for a in aufgaben):
-                aufgaben.insert(0, {"art": "tag", "grund": "Alles neu recherchieren (von Hand angestoßen)"})
+            aufgaben = [a for a in aufgaben if a["art"] != "tag"]
+            aufgaben.insert(0, {"art": "tag", "grund": "Alles neu recherchieren (von Hand angestoßen)",
+                                "umfang": logik.tagesumfang(zustand, jetzt, alles=True)})
             if letztes and not any(a["art"] == "nachbereitung" for a in aufgaben):
                 aufgaben.append({"art": "nachbereitung", "key": letztes["key"], "fehlt": [],
                                  "grund": f"Spiel gegen {letztes.get('gegner')} nachbereiten"})
+        # Ob der ganze Spielplan dran war, zählt erst, wenn die Spiele gespeichert sind (_recherche_speichern)
+        self.daten["spiele_alle_offen"] = any((a.get("umfang") or {}).get("spiele_alle") for a in aufgaben)
         # Protokoll: hier beginnt ein Lauf der Claude-Aufgabe – oder er endet sofort, weil nichts offen ist
         self.daten["protokoll"], self.daten["lauf_offen"] = logik.protokoll_beginn(
             self.daten.get("protokoll"), self.daten.get("lauf_offen"), aufgaben, jetzt)
@@ -1017,6 +1022,8 @@ class BvbKern:
                                                                      if e.get("art") in ("tor", "eigentor")],
                               "bericht_vorhanden": sorted(k for k, v in (letztes.get("bericht") or {}).items() if v),
                               "video_auto": (letztes.get("video") or {}).get("url")} if letztes else None,
+            # Namen, wie sie im Kader stehen – für kader_status
+            "kader_namen": [p["name"] for p in (r.get("kader") or {}).get("spieler") or []],
             "staende": self.daten["recherche_stand"], "trikot": r.get("trikot"),
             "youtube_kanaele": self._kanaele(),
             "abgelehnte_videos": [a.get("url") for a in self.daten.get("abgelehnte_videos") or [] if a.get("url")][-20:],
@@ -1055,6 +1062,11 @@ class BvbKern:
                 behalten.append(alt)
             r["spiele"] = sorted([*behalten, *neu], key=lambda s: s.get("anpfiff") or "")
             gespeichert.append("spiele")
+            # Einmal pro Woche der ganze Spielplan (ab 1.11.0) – vor dem ersten Mal gilt der bisherige Stand
+            if logik.text(daten.get("aufgabe"), 40) in ("tag", "alles") and self.daten.pop("spiele_alle_offen", False):
+                stand["spiele_alle"] = jetzt_iso
+            else:
+                stand.setdefault("spiele_alle", stand.get("spiele"))
         if "vergleich" in bereinigt:
             v = {**bereinigt["vergleich"], "stand": jetzt_iso}
             self.daten["vergleiche"][logik.haupt(v["gegner"])] = v
@@ -1066,6 +1078,13 @@ class BvbKern:
             if teil in bereinigt:
                 r[teil] = {**bereinigt[teil], "stand": jetzt_iso}
                 gespeichert.append(teil)
+        if "kader_status" in bereinigt:
+            if (r.get("kader") or {}).get("spieler"):
+                r["kader"] = {**logik.kader_status_anwenden(r["kader"], bereinigt["kader_status"], fehler),
+                              "status_stand": jetzt_iso}
+                gespeichert.append("kader_status")
+            else:
+                fehler.append("kader_status: es gibt noch keinen Kader – bitte kader vollständig schicken")
         if "tabellen" in bereinigt:
             tab = r.setdefault("tabellen", {})
             for name, inhalt in bereinigt["tabellen"].items():

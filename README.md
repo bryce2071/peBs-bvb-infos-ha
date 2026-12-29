@@ -65,7 +65,7 @@ with injuries, transfers and news. German user interface.*
 | Google News, kicker (RSS) | News | 30 min |
 | YouTube (RSS der offiziellen Kanäle) | Zusammenfassung, Interviews, Pressekonferenzen | nach dem Spiel alle 10 min (höchstens 3 Tage), vor dem Spiel ab 4 Tagen |
 | YouTube (oEmbed) | Darf das Video eingebettet werden? Titel und Kanal | für neue Videos alle 10 min |
-| Claude-Aufgabe (geplant) | Sender und Sendebeginn, CL/Pokal/Testspiele, Kader mit Gesundheit, Transfers, Noten, bester Spieler, Video, CL-Tabelle, Scorer, Trikot | z. B. alle 2 Stunden; tägliche Recherche einmal am Tag, Nachbereitung bis 3 Tage nach dem Spiel; ohne offene Aufgabe endet der Lauf sofort; zusätzlich per „Aktualisieren“ |
+| Claude-Aufgabe (geplant) | Sender und Sendebeginn, CL/Pokal/Testspiele, Kader mit Gesundheit, Transfers, Noten, bester Spieler, Video, CL-Tabelle, Scorer, Trikot | täglich die Sender der nächsten zwei Spiele, Verletzte und Gesperrte, wichtigste News; wöchentlich der ganze Spielplan; nach einem Spiel die Zahlen im Kader; Transfers im Januar und Juni–August täglich, sonst wöchentlich; Nachbereitung bis 3 Tage nach dem Spiel; ohne offene Aufgabe endet der Lauf sofort; zusätzlich per „Aktualisieren“ |
 
 Solange die Recherche einen Sender noch nicht bestätigt hat, schätzt die Integration nach den deutschen TV-Rechten
 (Bundesliga 2025–2029, Champions League bis 2026/27, DFB-Pokal) und schreibt „vermutlich“ dazu.
