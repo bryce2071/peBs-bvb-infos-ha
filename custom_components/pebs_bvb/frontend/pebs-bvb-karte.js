@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.11.0";
+const VERSION = "1.12.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -3394,6 +3394,7 @@ class PebsBvbKarte extends HTMLElement {
       <li><b>Claude-Aufgabe</b>: recherchiert nach ihrem Zeitplan (siehe „Claude-Aufgabe“ oben), was es nirgends als Schnittstelle gibt – Sender und Sendebeginn, Champions League, DFB-Pokal, Kader mit Gesundheitszustand, Transfers, Noten, bester Spieler, Video, Trikot. Die tägliche Recherche läuft einmal am Tag – seit 1.11 kürzer: jeden Tag nur die Sender der nächsten zwei Spiele, Verletzte und Gesperrte und die wichtigsten News; einmal pro Woche der ganze Spielplan mit allen Sendern; nach einem Spiel die Zahlen im Kader; Transfers im Januar und von Juni bis August täglich, sonst wöchentlich. Was beim nächsten Lauf dran ist, steht oben unter „Claude-Aufgabe“. Die Nachbereitung eines Spiels bis 3 Tage danach oder bis alles da ist. Läufe ohne offene Aufgabe enden sofort.</li></ul>
       <p>„Aktualisieren“ oben ruft OpenLigaDB, ESPN, News und Videos sofort ab – und startet die Claude-Aufgabe gleich mit, wenn etwas offen ist und der Sofort-Start eingerichtet ist.</p>
       <p><b>Protokoll der Claude-Läufe (neu in 1.5):</b> Unter „Claude-Aufgabe“ steht zugeklappt jeder Lauf mit Datum und Uhrzeit, der Aufgabe und dem Ergebnistext, den die Claude-Aufgabe zum Schluss meldet – darunter, was offen war, was gespeichert wurde und was nicht geklappt hat. Der neueste Lauf steht oben, aufbewahrt werden die letzten 50. Läufe, bei denen nichts offen war (die enden sofort), sind zu einem Eintrag mit Anzahl zusammengefasst. Ein Lauf, der gerade arbeitet, steht oben mit „läuft gerade“; meldet er sich zwei Stunden lang nicht mehr, steht er als „ohne Abschluss“ da. Aufgeklappt bleibt das Protokoll offen, auch wenn neue Einträge kommen.</p>
+      <p><b>Volle Breite (neu in 1.12):</b> Die Karte nutzt immer die ganze Breite des Fensters – am Handy, am Tablet und am Rechner. Sie ist nicht mehr auf eine feste Breite begrenzt und steht nicht mehr schmal in der Mitte.</p>
       <p><b>Ansicht bleibt stehen (neu in 1.4):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.</p>`);
   }
 
@@ -3587,7 +3588,7 @@ class PebsBvbKarte extends HTMLElement {
         --rand: ${dunkel ? "rgba(255,255,255,.12)" : "rgba(11,11,11,.10)"}; --akzent: var(--primary-color, #257de0); --wash: ${dunkel ? "rgba(255,255,255,.05)" : "rgba(11,11,11,.03)"};
         --rot: ${dunkel ? "#eb6263" : "#c62828"}; --orange: ${dunkel ? "#f2a66f" : "#b35400"}; --gruen: ${dunkel ? "#53c556" : "#1b7f1f"}; --gelb: ${dunkel ? "#e8c34a" : "#8a6d00"};
         --bvb: #fde100; --bvb-schwarz: #0d0d0d; }
-      ha-card { padding: 12px 16px 10px; color: var(--ink); max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
+      ha-card { padding: 12px 16px 10px; color: var(--ink); box-sizing: border-box; }
       .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
       .kopf-links { min-width: 0; }
       .titel { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; } .titel ha-icon { color: var(--akzent); }
