@@ -285,3 +285,17 @@ assert.ok(!nk._offen.has("protokoll") && !nk._teile["t:protokoll"].includes(" op
 nk._aufToggle({ target: { tagName: "DETAILS", open: true, dataset: {} } });
 assert.ok(!nk._offen.size, "andere Bereiche zählen nicht");
 console.log("Karte: alle Reiter ok");
+
+// Fragezeichen und Zahnrad (ab 1.13.0): „Einstellungen“ ist kein Reiter mehr, Erklärungen stehen nicht mehr im Reiter
+{
+  const k = new Karte();
+  k.setConfig({}); k._hass = hass; k._uhr = karte._uhr; k._d = JSON.parse(JSON.stringify(ansicht));
+  assert.ok(!k._tabsHtml().includes('data-tab="einstellungen"'), "kein Reiter Einstellungen");
+  assert.ok(quelle.includes("class PebsLeiste") && quelle.includes("class PebsKlappen"), "Bausteine da");
+  assert.equal(typeof k.pebsEinstellungenPlatz, "function");
+  assert.equal(k.pebsEinstellungenPlatz(), null, "Bereich zu: kein Platz für Menü-Zahlen");
+  assert.ok(k._erklAllgemein().includes("Fragezeichen und Zahnrad"), "Erklärung zur neuen Zeile");
+  k.setConfig({ tab: "einstellungen" });
+  assert.equal(k._tab, "spiel", "tab: einstellungen öffnet den Bereich, der Reiter bleibt");
+}
+console.log("Fragezeichen und Zahnrad: ok");
