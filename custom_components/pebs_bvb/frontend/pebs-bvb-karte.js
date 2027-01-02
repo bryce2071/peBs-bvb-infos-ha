@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.14.0";
+const VERSION = "1.15.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -2483,6 +2483,110 @@ PebsWeitergeben.STIL = `.pebs-claude-zahl { display:inline-flex; align-items:cen
   @media print { .pebs-wg { display:none !important; } }`;
 // ------------------------------------------------------------------ Ende „Weitergeben“
 
+// ------------------------------------------------------------------ Video mit zwei Fingern vergrößern (gemeinsamer Baustein)
+// Ein eingebettetes Video (iframe) bekommt jede Berührung selbst, die Karte sieht sie nicht. Deshalb gibt es unter dem Video
+// „Zoomen“: Solange es an ist, liegt eine durchsichtige Fläche darüber – zwei Finger vergrößern und verkleinern, ein Finger
+// verschiebt (am Rechner Mausrad und Ziehen). „Fertig“ nimmt sie weg, die Vergrößerung bleibt, und das Video lässt sich wieder
+// bedienen. Das Video läuft dabei weiter. Während der Geste wird es nur gestreckt (transform), danach bekommt der Rahmen des
+// Players wirklich die neue Größe (_fest) – dann holt YouTube ein schärferes Bild.
+// Einbinden: PebsVideoZoom.anbinden(shadowRoot); im HTML <div class="video"><iframe …></iframe></div> und direkt danach
+// PebsVideoZoom.leiste(); im CSS PebsVideoZoom.stil(). .video braucht position: relative und overflow: hidden.
+const PebsVideoZoom = {
+  MAX: 5,
+  leiste: () => `<div class="pebs-vz"><button type="button" class="pebs-vz-k" data-vz="an"><ha-icon icon="mdi:gesture-pinch"></ha-icon><span>Zoomen</span></button><button type="button" class="pebs-vz-k" data-vz="kleiner" title="Kleiner" aria-label="Kleiner"><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button><span class="pebs-vz-p">100 %</span><button type="button" class="pebs-vz-k" data-vz="groesser" title="Größer" aria-label="Größer"><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button><button type="button" class="pebs-vz-k" data-vz="weg"><span>Wieder ganz zeigen</span></button><small class="pebs-vz-t">Zwei Finger: größer und kleiner. Ein Finger: verschieben. „Fertig“: Video wieder bedienen.</small></div>`,
+  stil: () => `.pebs-vz { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; font-size: 13px; }
+    .pebs-vz-k { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 4px 11px; font: inherit; color: inherit; background: none; border: 1px solid var(--divider-color, rgba(127,127,127,.35)); border-radius: 10px; cursor: pointer; } .pebs-vz-k ha-icon { --mdc-icon-size: 19px; }
+    .pebs-vz.an [data-vz=an] { background: var(--primary-color, #03a9f4); border-color: transparent; color: var(--text-primary-color, #fff); } .pebs-vz-p { min-width: 46px; text-align: center; }
+    .pebs-vz:not(.an) :is([data-vz=kleiner], [data-vz=groesser], .pebs-vz-p, .pebs-vz-t), .pebs-vz:not(.gross) [data-vz=weg] { display: none; } .pebs-vz-t { flex-basis: 100%; color: var(--secondary-text-color, #727272); }
+    .pebs-vz-flaeche { position: absolute; inset: 0; touch-action: none; cursor: grab; box-shadow: inset 0 0 0 3px var(--primary-color, #03a9f4); border-radius: inherit; }`,
+  _stand(video) { return (video.__vz ||= { z: 1, x: 0, y: 0, fest: 1 }); },
+  /* Vergrößerung setzen, der Punkt px/py (im Rahmen) bleibt stehen; nie über den Rand hinaus */
+  _setzen(video, z, px, py, dx = 0, dy = 0) {
+    const s = PebsVideoZoom._stand(video);
+    const [b, h] = [video.clientWidth, video.clientHeight];
+    z = Math.max(1, Math.min(PebsVideoZoom.MAX, z));
+    // x und y als Anteil des Rahmens gemerkt – so stimmt der Ausschnitt auch nach dem Drehen des Geräts
+    s.x = Math.min(0, Math.max(1 - z, (px - (px - s.x * b) * (z / s.z) + dx) / b));
+    s.y = Math.min(0, Math.max(1 - z, (py - (py - s.y * h) * (z / s.z) + dy) / h));
+    s.z = z;
+    const f = video.querySelector("iframe, video");
+    if (f) { f.style.transformOrigin = "0 0"; f.style.transform = z > 1.01 || s.fest !== 1 ? `translate(${100 * s.x / s.fest}%, ${100 * s.y / s.fest}%) scale(${z / s.fest})` : ""; }
+    const l = video.nextElementSibling;
+    if (!l?.classList.contains("pebs-vz")) return;
+    l.classList.toggle("gross", z > 1.01);
+    l.querySelector(".pebs-vz-p").textContent = `${Math.round(z * 100)} %`;
+  },
+  _fest(video) {
+    const s = PebsVideoZoom._stand(video);
+    const f = video.querySelector("iframe, video");
+    if (!f || s.fest === s.z) return;
+    if (s.z < 1.01) Object.assign(s, { z: 1, x: 0, y: 0 });
+    s.fest = s.z;
+    f.style.width = f.style.height = s.z > 1 ? `${s.z * 100}%` : "";
+    f.style.transform = s.z > 1 ? `translate(${100 * s.x / s.fest}%, ${100 * s.y / s.fest}%)` : "";
+  },
+  _schalten(video, leiste, an) {
+    leiste.classList.toggle("an", an);
+    leiste.querySelector("[data-vz=an] span").textContent = an ? "Fertig" : "Zoomen";
+    let fl = video.querySelector(".pebs-vz-flaeche");
+    if (!an) { fl?.remove(); return; }
+    if (fl) return;
+    fl = document.createElement("div");
+    fl.className = "pebs-vz-flaeche";
+    const finger = new Map();
+    const lage = () => {
+      const q = video.getBoundingClientRect();
+      const p = [...finger.values()];
+      const m = { x: p.reduce((a, f) => a + f.x, 0) / p.length - q.left, y: p.reduce((a, f) => a + f.y, 0) / p.length - q.top };
+      return { ...m, weit: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1 : 0 };
+    };
+    let vor = null;
+    fl.addEventListener("pointerdown", (ev) => {
+      if (finger.size > 1) return;
+      ev.preventDefault();
+      try { fl.setPointerCapture(ev.pointerId); } catch (_err) { /* ohne geht es auch */ }
+      finger.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      vor = lage();
+    });
+    fl.addEventListener("pointermove", (ev) => {
+      if (!finger.has(ev.pointerId)) return;
+      finger.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      const jetzt = lage();
+      const z = PebsVideoZoom._stand(video).z * (vor.weit && jetzt.weit ? jetzt.weit / vor.weit : 1);
+      PebsVideoZoom._setzen(video, z, vor.x, vor.y, jetzt.x - vor.x, jetzt.y - vor.y);
+      vor = jetzt;
+    });
+    const los = (ev) => { finger.delete(ev.pointerId); vor = finger.size ? lage() : null; if (!finger.size) PebsVideoZoom._fest(video); };
+    fl.addEventListener("pointerup", los);
+    fl.addEventListener("pointercancel", los);
+    let ruhe = 0;
+    fl.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      clearTimeout(ruhe);
+      ruhe = setTimeout(() => PebsVideoZoom._fest(video), 250);
+      const q = video.getBoundingClientRect();
+      PebsVideoZoom._setzen(video, PebsVideoZoom._stand(video).z * Math.exp(-Math.max(-60, Math.min(60, ev.deltaY)) / 300), ev.clientX - q.left, ev.clientY - q.top);
+    }, { passive: false });
+    video.appendChild(fl);
+  },
+  anbinden(wurzel) {
+    if (!wurzel || wurzel.__pebsVideoZoom) return;
+    wurzel.__pebsVideoZoom = true;
+    wurzel.addEventListener("click", (ev) => {
+      const k = ev.target.closest?.("[data-vz]");
+      const leiste = k?.parentNode;
+      const video = leiste?.previousElementSibling;
+      if (!video?.classList.contains("video")) return;
+      ev.stopPropagation();
+      const mitte = [video.clientWidth / 2, video.clientHeight / 2];
+      const z = PebsVideoZoom._stand(video).z;
+      if (k.dataset.vz === "an") PebsVideoZoom._schalten(video, leiste, !leiste.classList.contains("an"));
+      else if (k.dataset.vz === "weg") { PebsVideoZoom._setzen(video, 1, 0, 0); PebsVideoZoom._schalten(video, leiste, false); } else PebsVideoZoom._setzen(video, z * (k.dataset.vz === "groesser" ? 1.5 : 1 / 1.5), ...mitte);
+      PebsVideoZoom._fest(video);
+    });
+  },
+};
+
 // ------------------------------------------------------------------ Auf- und Zuklappen (gleich in allen peBs-Karten)
 // Jeder aufklappbare Bereich (<details>) zeigt rechts in seiner Überschrift einen Doppelpfeil als Markierung: nach unten =
 // lässt sich aufklappen, nach oben = ist offen. Die ganze Zeile der Überschrift reagiert auf Tipp und Klick, ein Tipp auf
@@ -2770,6 +2874,7 @@ class PebsBvbKarte extends HTMLElement {
     this.attachShadow({ mode: "open" });
     PebsPosition.anbinden(this.shadowRoot);
     PebsKlappen.anbinden(this.shadowRoot);
+    PebsVideoZoom.anbinden(this.shadowRoot);
     this._mk = new PebsMarkieren(this.shadowRoot);
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
     PebsAktualisieren.anbinden(this.shadowRoot); // animierte Aktualisieren-Knöpfe
@@ -2906,7 +3011,9 @@ class PebsBvbKarte extends HTMLElement {
       <li>Den Reiter „Einstellungen“ gibt es nicht mehr: Das <b>Zahnrad</b> daneben öffnet die Einstellungen direkt unter der Zeile, der offene Reiter bleibt darunter stehen. Dort stehen auch die Schalter „Im Menü mitzählen“.</li>
       <li>Nur die beiden Zeichen öffnen. Der Bereich ist grün (Erklärungen) bzw. blau (Einstellungen) umrandet und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.</li>
       <li>Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite; offen steht an ihrem Ende „Zuklappen“. Neu in 1.13.1: Aufklappbare Zeilen sind hinterlegt (zugeklappt grau, offen hellgrün bzw. in den Einstellungen hellblau) und schmaler, in den Einstellungen gibt es keine Trennlinien und Leerräume mehr vor den Überschriften, und die Versionsnummer steht rechts in der Kopfzeile neben dem Pfeil.</li>
-      <li><b>Trikot groß ansehen und drucken (neu in 1.14):</b> Ein Tipp auf das Bild des Trikots öffnet es groß – mit Plus und Minus, zwei Fingern zum Zoomen und „Drucken“ direkt auf dem Drucker zu Hause. Das Kreuz oder die Zurück-Taste schließt es. Der Text darunter führt weiter zur Webseite. Braucht den peBs Assistenten (ab 1.122).</li></ul>`);
+      <li><b>Trikot groß ansehen und drucken (neu in 1.14):</b> Ein Tipp auf das Bild des Trikots öffnet es groß – mit Plus und Minus, zwei Fingern zum Zoomen und „Drucken“ direkt auf dem Drucker zu Hause. Das Kreuz oder die Zurück-Taste schließt es. Der Text darunter führt weiter zur Webseite. Braucht den peBs Assistenten (ab 1.122).</li>
+      <li><b>Logos und Vorschaubilder groß ansehen (neu in 1.15):</b> Zwei Finger auf einem Vereinslogo oder dem Vorschaubild eines Videos auseinanderziehen – es öffnet groß, mit Zoom und „Drucken“. Ein einzelner Tipp macht weiter dasselbe wie immer. Am Rechner: Strg halten und am Mausrad drehen. Braucht den peBs Assistenten (ab 1.124).</li>
+      <li><b>Video vergrößern (neu in 1.15):</b> Unter jedem Video, das hier läuft, steht „Zoomen“. Antippen, dann mit zwei Fingern vergrößern und mit einem Finger verschieben; das Video läuft weiter. „Fertig“ gibt dir die Knöpfe des Videos zurück, die Vergrößerung bleibt. „Wieder ganz zeigen“ stellt zurück. Warum ein Knopf? Solange er aus ist, gehört jede Berührung dem YouTube-Player, die Karte bekommt davon nichts mit.</li></ul>`);
   }
 
   // ------------------------------------------------------------ Lesestand (gleiche Zahlen an Reiter, Bereich, Eintrag)
@@ -3100,7 +3207,7 @@ class PebsBvbKarte extends HTMLElement {
 
   _paarung(s, gross = false) {
     const heimBvb = s.heimspiel;
-    const logo = linkOk(s.gegner_logo) ? `<img class="logo" src="${esc(s.gegner_logo)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : "";
+    const logo = linkOk(s.gegner_logo) ? `<img class="logo" src="${esc(s.gegner_logo)}" data-titel="${esc(s.gegner)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : "";
     const gegner = `<span class="team">${heimBvb ? "" : logo}${esc(s.gegner)}${heimBvb ? logo : ""}</span>`;
     const bvb = `<span class="team bvb">Borussia Dortmund</span>`;
     const erg = s.ergebnis && s.ergebnis.bvb !== null && s.ergebnis.bvb !== undefined ? s.ergebnis : null;
@@ -3325,10 +3432,10 @@ class PebsBvbKarte extends HTMLElement {
     const oben = kopf + this._videoZeit(v);
     const titel = `<div class="video-titel"><b>${esc(v.titel || "Zusammenfassung")}</b><br><small>${esc(v.quelle || "")}${v.datum ? ` · ${esc(this._uhr.vor(v.datum))}` : ""} · <a href="${esc(v.url)}" target="_blank" rel="noopener">öffnen ↗</a> · ${this._ausblendenKnopf(l.key, v.url)}</small></div>`;
     if (id && v.einbettbar !== false) {
-      return `${oben}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${titel}`;
+      return `${oben}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0" title="${esc(v.titel || "Zusammenfassung")}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${PebsVideoZoom.leiste()}${titel}`;
     }
     if (id) {
-      return `${oben}<a class="video vorschau" data-aktion="lesen" data-gid="${esc(v.gid || "")}" href="${esc(v.url)}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="" loading="lazy" data-ersatz=".vorschau"><span class="vorschau-text"><ha-icon icon="mdi:youtube"></ha-icon>Auf YouTube ansehen – der Kanal erlaubt kein Abspielen in der Karte</span></a>${titel}`;
+      return `${oben}<a class="video vorschau" data-aktion="lesen" data-gid="${esc(v.gid || "")}" href="${esc(v.url)}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" data-titel="${esc(v.titel || "Zusammenfassung")}" alt="" loading="lazy" data-ersatz=".vorschau"><span class="vorschau-text"><ha-icon icon="mdi:youtube"></ha-icon>Auf YouTube ansehen – der Kanal erlaubt kein Abspielen in der Karte</span></a>${titel}`;
     }
     return `${oben}<a class="video-link" data-aktion="lesen" data-gid="${esc(v.gid || "")}" href="${esc(v.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:play-circle-outline"></ha-icon><span>Video ansehen bei ${esc(v.quelle || "der Quelle")}</span></a>${titel}`;
   }
@@ -3361,11 +3468,11 @@ class PebsBvbKarte extends HTMLElement {
     const titel = esc(c.titel || "Video");
     const unter = [c.quelle ? esc(c.quelle) : "", c.datum ? esc(this._uhr.vor(c.datum)) : "", c.herkunft === "manuell" ? "von dir eingetragen" : ""].filter(Boolean).join(" · ");
     if (id && c.einbettbar !== false && this._spielt === sch) {
-      return `<div class="clip offen">${this._videoZeit(c)}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&autoplay=1" title="${titel}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+      return `<div class="clip offen">${this._videoZeit(c)}<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&autoplay=1" title="${titel}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>${PebsVideoZoom.leiste()}
         <div class="video-titel"><b>${titel}</b><br><small>${unter ? `${unter} · ` : ""}<a href="${esc(c.url)}" target="_blank" rel="noopener">öffnen ↗</a> · ${this._ausblendenKnopf(key, c.url)}</small></div></div>`;
     }
     const nurYoutube = id && c.einbettbar === false;
-    const bild = id ? `<span class="clip-bild"><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" loading="lazy" data-ersatz=".clip-bild"><ha-icon icon="${nurYoutube ? "mdi:open-in-new" : "mdi:play-circle"}"></ha-icon></span>`
+    const bild = id ? `<span class="clip-bild"><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" data-titel="${titel}" alt="" loading="lazy" data-ersatz=".clip-bild"><ha-icon icon="${nurYoutube ? "mdi:open-in-new" : "mdi:play-circle"}"></ha-icon></span>`
       : `<span class="clip-bild ohne"><ha-icon icon="mdi:open-in-new"></ha-icon></span>`;
     const text = `<span class="clip-text"><b>${titel}</b>${unter ? `<small>${unter}</small>` : ""}${nurYoutube ? `<small class="clip-hinweis">läuft nur auf YouTube</small>` : !id ? `<small class="clip-hinweis">öffnet die Videoseite</small>` : ""}</span>`;
     const haupt = id && !nurYoutube
@@ -3479,7 +3586,7 @@ class PebsBvbKarte extends HTMLElement {
       if (this._tabelle === "bundesliga") return p <= 4 ? "cl" : p === 5 ? "el" : p === 6 ? "conf" : p === 16 ? "rel" : p >= 17 ? "ab" : "";
       return p <= 8 ? "cl" : p <= 24 ? "el" : "ab";
     };
-    const html = zeilen.map((z) => `<tr class="${z.bvb ? "bvb-zeile" : ""} zone-${zone(z.platz)}"><td class="nr">${z.platz}</td><td>${linkOk(z.logo) ? `<img class="logo" src="${esc(z.logo)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ""}${esc(z.team)}</td><td class="wert">${zahl(z.spiele)}</td><td class="wert schmal">${zahl(z.siege)}</td><td class="wert schmal">${zahl(z.unentschieden)}</td><td class="wert schmal">${zahl(z.niederlagen)}</td><td class="wert">${zahl(z.tore)}:${zahl(z.gegentore)}</td><td class="wert">${z.diff > 0 ? "+" : ""}${zahl(z.diff)}</td><td class="wert"><b>${zahl(z.punkte)}</b></td></tr>`).join("");
+    const html = zeilen.map((z) => `<tr class="${z.bvb ? "bvb-zeile" : ""} zone-${zone(z.platz)}"><td class="nr">${z.platz}</td><td>${linkOk(z.logo) ? `<img class="logo" src="${esc(z.logo)}" data-titel="${esc(z.team)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ""}${esc(z.team)}</td><td class="wert">${zahl(z.spiele)}</td><td class="wert schmal">${zahl(z.siege)}</td><td class="wert schmal">${zahl(z.unentschieden)}</td><td class="wert schmal">${zahl(z.niederlagen)}</td><td class="wert">${zahl(z.tore)}:${zahl(z.gegentore)}</td><td class="wert">${z.diff > 0 ? "+" : ""}${zahl(z.diff)}</td><td class="wert"><b>${zahl(z.punkte)}</b></td></tr>`).join("");
     const legende = this._tabelle === "bundesliga" ? `<div class="legende"><span class="zone-cl">Champions League</span><span class="zone-el">Europa League</span><span class="zone-conf">Conference League</span><span class="zone-rel">Relegation</span><span class="zone-ab">Abstieg</span></div>` : `<div class="legende"><span class="zone-cl">Achtelfinale</span><span class="zone-el">Play-offs</span><span class="zone-ab">ausgeschieden</span></div>`;
     const stand = this._tabelle === "bundesliga" ? this._stand(tab.stand, "OpenLigaDB") : this._stand(tab.zeit, tab.stand || "Claude-Recherche");
     return [["wahl", chips], ["tabelle", `<div class="tabelle-rahmen"><table class="tbl liga"><thead><tr><th>Pl</th><th>Verein</th><th>Sp</th><th class="schmal">S</th><th class="schmal">U</th><th class="schmal">N</th><th>Tore</th><th>Diff</th><th>Pkt</th></tr></thead><tbody>${html}</tbody></table></div>${legende}${stand}`], ["erkl", this._erklTabellen()]];
@@ -4031,6 +4138,7 @@ class PebsBvbKarte extends HTMLElement {
       .note { display: inline-block; min-width: 30px; text-align: center; border-radius: 6px; padding: 1px 4px; font-weight: 700; }
       .note.gut { background: color-mix(in srgb, var(--gruen) 20%, transparent); } .note.mittel { background: color-mix(in srgb, var(--gelb) 18%, transparent); } .note.schlecht { background: color-mix(in srgb, var(--rot) 16%, transparent); }
       .video { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; }
+      ${PebsVideoZoom.stil()}
       .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
       a.video.vorschau { display: block; color: #fff; text-decoration: none; } .video.vorschau img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .8; }
       .vorschau-text { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 13px; background: linear-gradient(transparent, rgba(0,0,0,.8)); } .vorschau-text ha-icon { --mdc-icon-size: 22px; color: #ff4e45; flex: none; }

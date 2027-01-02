@@ -232,3 +232,12 @@ Im Dashboard steht eine Karte, die allein auf einer Ansicht ist, in einer Ansich
   vorher. Stelle: das Trikot (`_trikot`) – ein Tipp aufs Bild öffnet es groß, auf den Text darunter wie bisher die Webseite. Videos und Logos bewusst nicht.
 - Neue Stellen, die eine Datei zeigen oder öffnen, ebenso bauen – nicht mit `window.open` auf eine Datei. Ausdrückliche
   Knöpfe „In Paperless“ und „Öffnen“ bleiben.
+- Ab 1.15.0 (Wunsch des Nutzers vom 2.1.2027: auch Logos und Videos):
+  - Logos und Vorschaubilder brauchen in der Karte nichts: Zwei Finger auf irgendeinem Bild öffnen die Ansicht, das macht der
+    Assistent ab 1.124.0 für alle Dashboards. `data-titel` am `<img>` nennt den Titel (sonst der fette Text der Zeile).
+  - Laufendes Video: Baustein `PebsVideoZoom` (Leiste unter dem Video, `.pebs-vz`). Ein iframe bekommt jede Berührung selbst,
+    deshalb der Knopf „Zoomen“: Solange er an ist, liegt `.pebs-vz-flaeche` darüber. Während der Geste nur `transform`, danach
+    `_fest` mit echter Größe (YouTube holt dann ein schärferes Bild). Der Zustand hängt am Element (`video.__vz`) – das HTML
+    bleibt gleich, damit `_setzen` den Bereich nicht neu baut und das Video nicht von vorn beginnt.
+  - Prüfen: In Playwright mit `device_scale_factor` zeigt Chrome das vergrößerte fremde iframe falsch (schwarze Fläche) – mit
+    `no_viewport=True` und `--force-device-scale-factor=2` stimmt es.
