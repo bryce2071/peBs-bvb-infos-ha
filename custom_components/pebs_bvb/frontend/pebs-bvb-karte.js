@@ -11,7 +11,7 @@
  * aktualisieren und einstellungen. Jeder Reiter hat unten zugeklappte Erklärungen.
  * Optionen: tab (spiel | letztes | spielplan | tabellen | torjaeger | kader | transfers | news | einstellungen), titel.
  */
-const VERSION = "1.13.1";
+const VERSION = "1.14.0";
 const DOMAIN = "pebs_bvb";
 const HERKUNFT = "peBs BVB-Infos";
 const TABS = [
@@ -53,6 +53,10 @@ const QUELLEN_NAMEN = {
 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* Groß ansehen, zoomen und drucken in der gemeinsamen Ansicht des peBs Assistenten (ab dessen 1.122.0; gleich in allen
+   peBs-Karten): Merkmal für einen Link, Knopf oder ein Bild, den Tipp fängt der Assistent ab. Ohne ihn bleibt ein Link ein
+   gewöhnlicher Link. */
+const pebsAnsehen = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;
 const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const komma = (z, stellen = 1) => (z === null || z === undefined || z === "" ? "" : Number(z).toLocaleString("de-DE", { minimumFractionDigits: stellen, maximumFractionDigits: stellen }));
 const zahl = (z) => (z === null || z === undefined || z === "" ? "–" : String(z));
@@ -2901,7 +2905,8 @@ class PebsBvbKarte extends HTMLElement {
       <li>Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – immer nur die zum Reiter, der gerade offen ist, und darunter „Allgemein“.</li>
       <li>Den Reiter „Einstellungen“ gibt es nicht mehr: Das <b>Zahnrad</b> daneben öffnet die Einstellungen direkt unter der Zeile, der offene Reiter bleibt darunter stehen. Dort stehen auch die Schalter „Im Menü mitzählen“.</li>
       <li>Nur die beiden Zeichen öffnen. Der Bereich ist grün (Erklärungen) bzw. blau (Einstellungen) umrandet und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.</li>
-      <li>Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite; offen steht an ihrem Ende „Zuklappen“. Neu in 1.13.1: Aufklappbare Zeilen sind hinterlegt (zugeklappt grau, offen hellgrün bzw. in den Einstellungen hellblau) und schmaler, in den Einstellungen gibt es keine Trennlinien und Leerräume mehr vor den Überschriften, und die Versionsnummer steht rechts in der Kopfzeile neben dem Pfeil.</li></ul>`);
+      <li>Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite; offen steht an ihrem Ende „Zuklappen“. Neu in 1.13.1: Aufklappbare Zeilen sind hinterlegt (zugeklappt grau, offen hellgrün bzw. in den Einstellungen hellblau) und schmaler, in den Einstellungen gibt es keine Trennlinien und Leerräume mehr vor den Überschriften, und die Versionsnummer steht rechts in der Kopfzeile neben dem Pfeil.</li>
+      <li><b>Trikot groß ansehen und drucken (neu in 1.14):</b> Ein Tipp auf das Bild des Trikots öffnet es groß – mit Plus und Minus, zwei Fingern zum Zoomen und „Drucken“ direkt auf dem Drucker zu Hause. Das Kreuz oder die Zurück-Taste schließt es. Der Text darunter führt weiter zur Webseite. Braucht den peBs Assistenten (ab 1.122).</li></ul>`);
   }
 
   // ------------------------------------------------------------ Lesestand (gleiche Zahlen an Reiter, Bereich, Eintrag)
@@ -3039,7 +3044,7 @@ class PebsBvbKarte extends HTMLElement {
     const nachname = sp ? String(sp.name || "").trim().split(/\s+/).pop() : "";
     const hinweis = sp ? `Bester BVB-Spieler gegen ${sp.gegner || "den letzten Gegner"}: ${sp.name}${sp.grund ? ` – ${sp.grund}` : ""}` : `Aktuelles Trikot${t.saison ? ` ${t.saison}` : ""}`;
     return `<a class="trikot" href="${esc(seite)}" target="_blank" rel="noopener" title="${esc(hinweis)}">
-      <div class="trikot-bild${bild ? "" : " ohne"}">${bild ? `<img src="${esc(bild)}" alt="" referrerpolicy="no-referrer" loading="lazy" data-ersatz=".trikot-bild">` : ""}<ha-icon class="trikot-ersatz" icon="mdi:tshirt-crew"></ha-icon>
+      <div class="trikot-bild${bild ? "" : " ohne"}"${bild ? pebsAnsehen({ bild, titel: hinweis, link: seite, linkText: "Zur Webseite" }) : ""}>${bild ? `<img src="${esc(bild)}" alt="" referrerpolicy="no-referrer" loading="lazy" data-ersatz=".trikot-bild">` : ""}<ha-icon class="trikot-ersatz" icon="mdi:tshirt-crew"></ha-icon>
       ${sp ? `<div class="flock"><span class="flock-name">${esc(nachname.toUpperCase())}</span><span class="flock-nr">${esc(zahl(sp.nr === null || sp.nr === undefined ? "" : sp.nr)).replace("–", "")}</span></div>` : ""}</div>
       <div class="trikot-text">${sp ? `Bester Spieler<br><b>${esc(sp.name)}</b>` : esc(t.saison ? `Trikot ${t.saison}` : "Trikot")}</div></a>`;
   }
